@@ -1,14 +1,24 @@
-import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
-import { ContractError, MAX_CONTRACT_BYTES, parseContract } from "@contractpulse/cli";
-import type { Caller, NewVersion } from "./domain.js";
-import { HttpError, NotFoundError } from "./errors.js";
+import {
+  ContractError,
+  MAX_CONTRACT_BYTES,
+  getAtPointer,
+  parseContract,
+  type LoadedContract,
+} from "@contractpulse/cli";
+import type { Caller, DependencyKey, NewVersion, VersionDetail, VersionSummary } from "./domain.js";
+import { HttpError, KindMismatchError, NotFoundError, SelfDependencyError, UnknownVersionError } from "./errors.js";
+import { computeImpact, type PinnedConsumer } from "./impact.js";
+import { buildReviewReport, renderReport, reportFilename, type ReportFormat, type ReportTarget } from "./report.js";
 import type { RegistryStore } from "./store.js";
 import { hashToken } from "./tokens.js";
 
 export interface AppOptions {
   store: RegistryStore;
   logger?: boolean;
+  /** Time stamped on review reports; tests pin it. */
+  clock?: () => Date;
 }
 
 const slug = z
@@ -28,6 +38,36 @@ const contractParams = serviceParams.extend({ contract: contractName });
 const versionParams = contractParams.extend({
   sequence: z.coerce.number().int().min(1).max(2_147_483_647),
 });
+
+const dependencyParams = serviceParams.extend({ provider: slug, contract: contractName });
+
+/** RFC 6901 JSON Pointer to something inside the document (not the root itself). */
+const jsonPointer = z
+  .string()
+  .max(500)
+  .regex(/^(\/([^~/]|~[01])*)+$/, "must be a JSON Pointer such as /properties/orderId");
+
+const putDependencyBody = z
+  .object({
+    /** The provider's contract version the consumer was built and tested against. */
+    version: z.number().int().min(1).max(2_147_483_647),
+    /** Parts of that version the consumer relies on; omitted or empty means the whole contract. */
+    uses: z.array(jsonPointer).max(200).optional(),
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+/** Said with every consumer list so a short list isn't read as "nobody else uses this". */
+const CONSUMER_COVERAGE =
+  "Only consumers registered in this workspace are listed; unregistered clients of this contract are not known.";
+
+const impactQuery = z
+  .object({ version: z.coerce.number().int().min(1).max(2_147_483_647).optional() })
+  .strict();
+
+const reportQuery = impactQuery
+  .extend({ format: z.enum(["markdown", "json"]).default("markdown") })
+  .strict();
 
 const createServiceBody = z
   .object({
@@ -54,12 +94,32 @@ const importVersionBody = z
 /** JSON string escaping can grow the body well past the file size; the file limit is checked separately. */
 const BODY_LIMIT = MAX_CONTRACT_BYTES * 2 + 64 * 1024;
 
+/** Parse an uploaded contract file with the CLI's bounded parser; 413/422 when it can't be accepted. */
+function parseUpload(content: string, path: string): { parsed: LoadedContract; sizeBytes: number } {
+  const sizeBytes = Buffer.byteLength(content, "utf8");
+  if (sizeBytes > MAX_CONTRACT_BYTES) {
+    throw new HttpError(413, "TOO_LARGE", `Contract is ${sizeBytes} bytes (limit ${MAX_CONTRACT_BYTES})`);
+  }
+  try {
+    return { parsed: parseContract(path, content), sizeBytes };
+  } catch (error) {
+    if (error instanceof ContractError) {
+      throw new HttpError(422, "INVALID_CONTRACT", error.message, { reason: error.code });
+    }
+    throw error;
+  }
+}
+
+/** Stored versions were accepted by the same parser when imported. */
+const parseStored = (version: VersionDetail): LoadedContract => parseContract(version.source.path, version.content);
+
 function envelope(code: string, message: string, details?: Record<string, unknown>) {
   return { error: { code, message, ...(details ? { details } : {}) } };
 }
 
 export function buildApp(options: AppOptions): FastifyInstance {
   const { store } = options;
+  const clock = options.clock ?? (() => new Date());
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: BODY_LIMIT });
 
   app.setErrorHandler((error: unknown, request, reply) => {
@@ -140,20 +200,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const caller = await authorize(request, params.workspace);
     const body = importVersionBody.parse(request.body);
 
-    const sizeBytes = Buffer.byteLength(body.content, "utf8");
-    if (sizeBytes > MAX_CONTRACT_BYTES) {
-      throw new HttpError(413, "TOO_LARGE", `Contract is ${sizeBytes} bytes (limit ${MAX_CONTRACT_BYTES})`);
-    }
-
-    let parsed;
-    try {
-      parsed = parseContract(body.source.path, body.content);
-    } catch (error) {
-      if (error instanceof ContractError) {
-        throw new HttpError(422, "INVALID_CONTRACT", error.message, { reason: error.code });
-      }
-      throw error;
-    }
+    const { parsed, sizeBytes } = parseUpload(body.content, body.source.path);
 
     const input: NewVersion = {
       kind: parsed.kind,
@@ -183,6 +230,239 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const version = await store.findVersion(workspace.id, params.service, params.contract, params.sequence);
     if (!version) throw new NotFoundError("Contract version");
     return { version };
+  });
+
+  /**
+   * Register (or replace) the service's dependency on another service's
+   * contract. Every pointer in `uses` must exist in the pinned version, so a
+   * typo can't silently hide the consumer from impact reports later.
+   */
+  app.put("/v1/workspaces/:workspace/services/:service/dependencies/:provider/:contract", async (request, reply) => {
+    const params = dependencyParams.parse(request.params);
+    const caller = await authorize(request, params.workspace);
+    const body = putDependencyBody.parse(request.body);
+    const workspaceId = caller.workspace.id;
+
+    if (!(await store.findService(workspaceId, params.service))) throw new NotFoundError("Consumer service");
+    if (params.provider === params.service) throw new SelfDependencyError(params.service);
+    const version = await store.findVersion(workspaceId, params.provider, params.contract, body.version);
+    if (!version) {
+      if (!(await store.listVersions(workspaceId, params.provider, params.contract))) throw new NotFoundError("Contract");
+      throw new UnknownVersionError(params.contract, body.version);
+    }
+
+    const uses = [...new Set(body.uses ?? [])].sort();
+    if (uses.length > 0) {
+      const { document } = parseStored(version);
+      const missing = uses.filter((pointer) => getAtPointer(document, pointer) === undefined);
+      if (missing.length > 0) {
+        throw new HttpError(
+          422,
+          "UNKNOWN_POINTER",
+          `Version ${body.version} of "${params.contract}" has nothing at ${missing.join(", ")}`,
+          { pointers: missing },
+        );
+      }
+    }
+
+    const key: DependencyKey = {
+      consumerSlug: params.service,
+      providerSlug: params.provider,
+      contractName: params.contract,
+    };
+    const result = await store.putDependency(workspaceId, key, {
+      versionSequence: body.version,
+      uses,
+      note: body.note || null,
+      recordedBy: caller.tokenLabel,
+    });
+    return reply.status(result.created ? 201 : 200).send(result);
+  });
+
+  app.delete("/v1/workspaces/:workspace/services/:service/dependencies/:provider/:contract", async (request, reply) => {
+    const params = dependencyParams.parse(request.params);
+    const { workspace } = await authorize(request, params.workspace);
+    const removed = await store.removeDependency(workspace.id, {
+      consumerSlug: params.service,
+      providerSlug: params.provider,
+      contractName: params.contract,
+    });
+    if (!removed) throw new NotFoundError("Dependency");
+    return reply.status(204).send();
+  });
+
+  app.get("/v1/workspaces/:workspace/services/:service/dependencies", async (request) => {
+    const params = serviceParams.parse(request.params);
+    const { workspace } = await authorize(request, params.workspace);
+    const dependencies = await store.listDependencies(workspace.id, params.service);
+    if (!dependencies) throw new NotFoundError("Service");
+    return { dependencies };
+  });
+
+  app.get("/v1/workspaces/:workspace/services/:service/contracts/:contract/consumers", async (request) => {
+    const params = contractParams.parse(request.params);
+    const { workspace } = await authorize(request, params.workspace);
+    const consumers = await store.listConsumers(workspace.id, params.service, params.contract);
+    if (!consumers) throw new NotFoundError("Contract");
+    return { consumers, coverage: CONSUMER_COVERAGE };
+  });
+
+  /**
+   * Compare `target` with the version each registered consumer is pinned to.
+   * Pinned versions are read and parsed once each, however many consumers share them.
+   */
+  async function impactOf(workspaceId: string, providerSlug: string, contractName: string, target: LoadedContract) {
+    const consumers = await store.listConsumers(workspaceId, providerSlug, contractName);
+    if (!consumers) throw new NotFoundError("Contract");
+
+    const parsed = new Map<number, LoadedContract>();
+    const pinned: PinnedConsumer[] = [];
+    for (const dependency of consumers) {
+      const sequence = dependency.version.sequence;
+      let contract = parsed.get(sequence);
+      if (!contract) {
+        const version = await store.findVersion(workspaceId, providerSlug, contractName, sequence);
+        if (!version) throw new Error(`pinned version ${sequence} of ${contractName} disappeared`);
+        contract = parseStored(version);
+        parsed.set(sequence, contract);
+      }
+      pinned.push({ dependency, pinned: contract });
+    }
+    return { ...computeImpact(target, pinned), coverage: CONSUMER_COVERAGE };
+  }
+
+  /** The stored version `sequence` (default: the latest) of a contract, parsed, with its public summary. */
+  async function storedTarget(workspaceId: string, service: string, contract: string, sequence?: number) {
+    const versions = await store.listVersions(workspaceId, service, contract);
+    if (!versions) throw new NotFoundError("Contract");
+    const wanted = sequence ?? versions[0]?.sequence;
+    const version = wanted === undefined ? null : await store.findVersion(workspaceId, service, contract, wanted);
+    if (!version) throw new NotFoundError("Contract version");
+    // The file itself is available from the version endpoint; the report only names it.
+    const summary: VersionSummary = {
+      sequence: version.sequence,
+      kind: version.kind,
+      declaredVersion: version.declaredVersion,
+      specVersion: version.specVersion,
+      hash: version.hash,
+      sizeBytes: version.sizeBytes,
+      source: version.source,
+      importedBy: version.importedBy,
+      importedAt: version.importedAt,
+    };
+    return { parsed: parseStored(version), summary };
+  }
+
+  /** A candidate contract file from the request body, checked against the contract's kind. Nothing is stored. */
+  async function candidateTarget(workspaceId: string, service: string, contract: string, rawBody: unknown) {
+    const body = importVersionBody.parse(rawBody);
+    const { parsed, sizeBytes } = parseUpload(body.content, body.source.path);
+
+    const versions = await store.listVersions(workspaceId, service, contract);
+    if (!versions) throw new NotFoundError("Contract");
+    const latest = versions[0];
+    if (latest !== undefined && latest.kind !== parsed.kind) throw new KindMismatchError(contract, latest.kind, parsed.kind);
+
+    const candidate = {
+      kind: parsed.kind,
+      declaredVersion: parsed.contractVersion ?? null,
+      specVersion: parsed.specVersion,
+      hash: parsed.hash,
+      sizeBytes,
+      source: { path: body.source.path, repository: body.source.repository ?? null, ref: body.source.ref ?? null },
+      // Sequence of the latest stored version when it has the same canonical content.
+      matchesLatest: latest !== undefined && latest.hash === parsed.hash ? latest.sequence : null,
+    };
+    return { parsed, candidate };
+  }
+
+  /** Send a review report as a download in the requested format. */
+  async function sendReport(
+    reply: FastifyReply,
+    caller: Caller,
+    params: z.infer<typeof contractParams>,
+    format: ReportFormat,
+    target: ReportTarget,
+    parsed: LoadedContract,
+  ) {
+    const report = buildReviewReport({
+      workspace: caller.workspace,
+      provider: params.service,
+      contract: params.contract,
+      target,
+      impact: await impactOf(caller.workspace.id, params.service, params.contract, parsed),
+      generatedAt: clock(),
+    });
+    const { body, contentType } = renderReport(report, format);
+    return reply
+      .header("content-type", contentType)
+      .header("content-disposition", `attachment; filename="${reportFilename(report, format)}"`)
+      .header("cache-control", "no-store")
+      .send(body);
+  }
+
+  /** Impact of a stored version (default: the latest) on every registered consumer. */
+  app.get("/v1/workspaces/:workspace/services/:service/contracts/:contract/impact", async (request) => {
+    const params = contractParams.parse(request.params);
+    const query = impactQuery.parse(request.query);
+    const { workspace } = await authorize(request, params.workspace);
+    const { parsed, summary } = await storedTarget(workspace.id, params.service, params.contract, query.version);
+    return {
+      target: { stored: true, version: summary },
+      ...(await impactOf(workspace.id, params.service, params.contract, parsed)),
+    };
+  });
+
+  /**
+   * Impact of a contract file that hasn't been imported, e.g. the file on a
+   * pull request branch. Nothing is stored.
+   */
+  app.post("/v1/workspaces/:workspace/services/:service/contracts/:contract/impact", async (request) => {
+    const params = contractParams.parse(request.params);
+    const { workspace } = await authorize(request, params.workspace);
+    const { parsed, candidate } = await candidateTarget(workspace.id, params.service, params.contract, request.body);
+    return {
+      target: { stored: false, candidate },
+      ...(await impactOf(workspace.id, params.service, params.contract, parsed)),
+    };
+  });
+
+  /** The stored-version impact as a downloadable review report (`format=markdown` by default, or `json`). */
+  app.get("/v1/workspaces/:workspace/services/:service/contracts/:contract/impact/report", async (request, reply) => {
+    const params = contractParams.parse(request.params);
+    const query = reportQuery.parse(request.query);
+    const caller = await authorize(request, params.workspace);
+    const { parsed, summary } = await storedTarget(caller.workspace.id, params.service, params.contract, query.version);
+    const target: ReportTarget = {
+      stored: true,
+      sequence: summary.sequence,
+      matchesLatest: null,
+      kind: summary.kind,
+      declaredVersion: summary.declaredVersion,
+      specVersion: summary.specVersion,
+      hash: summary.hash,
+      source: summary.source,
+    };
+    return sendReport(reply, caller, params, query.format, target, parsed);
+  });
+
+  /** A candidate file's impact as a review report, e.g. for a pull request comment. Nothing is stored. */
+  app.post("/v1/workspaces/:workspace/services/:service/contracts/:contract/impact/report", async (request, reply) => {
+    const params = contractParams.parse(request.params);
+    const query = reportQuery.omit({ version: true }).strict().parse(request.query);
+    const caller = await authorize(request, params.workspace);
+    const { parsed, candidate } = await candidateTarget(caller.workspace.id, params.service, params.contract, request.body);
+    const target: ReportTarget = {
+      stored: false,
+      sequence: null,
+      matchesLatest: candidate.matchesLatest,
+      kind: candidate.kind,
+      declaredVersion: candidate.declaredVersion,
+      specVersion: candidate.specVersion,
+      hash: candidate.hash,
+      source: candidate.source,
+    };
+    return sendReport(reply, caller, params, query.format, target, parsed);
   });
 
   return app;

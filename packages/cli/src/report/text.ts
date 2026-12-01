@@ -8,7 +8,7 @@ import { overallVerdict, type Direction, type Finding, type Verdict } from "../r
 
 const VERDICT_ORDER: readonly Verdict[] = ["BREAKING", "UNKNOWN", "SAFE"];
 
-const DIRECTION_LABELS: Record<Direction, string> = {
+export const DIRECTION_LABELS: Record<Direction, string> = {
   request: "request (consumers write, producer reads)",
   response: "response (producer writes, consumers read)",
 };
