@@ -117,7 +117,7 @@ The registry API (`packages/api`) stores contract versions per workspace and ser
 
 ### Web UI
 
-`packages/web` is a Next.js app over the registry: services, each contract's version history and registered consumers, and for any version the impact on every consumer — status, the version it is pinned to, the fields it uses, and each finding's field, rule, direction and before/after values. It reads the API on the server with a workspace token, so the token never reaches the browser.
+`packages/web` is a Next.js app over the registry: services, each contract's version history and registered consumers, and for any version the impact on every consumer — status, the version it is pinned to, the fields it uses, and each finding's field, rule, direction and before/after values. Each version page links to its review report as Markdown or JSON. It reads the API on the server with a workspace token, so the token never reaches the browser.
 
 ```sh
 # with the registry running on :3001 and the demo workspace seeded

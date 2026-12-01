@@ -13,3 +13,4 @@ export { overallVerdict } from "./rules/finding.js";
 export type { Direction, Finding, RuleId, Verdict } from "./rules/finding.js";
 export { VERDICT_ORDER, jsonFinding } from "./report/json.js";
 export type { JsonFinding } from "./report/json.js";
+export { DIRECTION_LABELS, describeLocation, formatValue } from "./report/text.js";

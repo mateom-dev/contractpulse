@@ -72,6 +72,10 @@ export default async function VersionPage({
           the fields it uses count against it.
         </p>
         <ImpactSummaryBar summary={impact.summary} />
+        <p className="downloads">
+          Review report: <a href={paths.report(service, contract, version.sequence, "markdown")}>Markdown</a> ·{" "}
+          <a href={paths.report(service, contract, version.sequence, "json")}>JSON</a>
+        </p>
         <p className="muted coverage">{impact.coverage}</p>
         {impact.consumers.length === 0 ? (
           <p className="muted">No consumers registered for this contract.</p>

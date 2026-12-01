@@ -31,6 +31,8 @@ All `/v1` routes need `Authorization: Bearer <token>`. A token used against anot
 | PUT, DELETE | `…/services/:service/dependencies/:provider/:contract` | Register or remove a dependency: `{ "version": 1, "uses?": ["/properties/orderId"], "note?" }` |
 | GET | `…/contracts/:contract/impact?version=` | Impact of a stored version (default: the latest) on every registered consumer |
 | POST | `…/contracts/:contract/impact` | Impact of a file that isn't imported (same body as an import); nothing is stored |
+| GET | `…/contracts/:contract/impact/report?version=&format=` | Review report for a stored version, as a download (`markdown`, the default, or `json`) |
+| POST | `…/contracts/:contract/impact/report?format=` | Review report for a file that isn't imported; nothing is stored |
 
 Consumer lists only know what was registered, and the consumers and impact responses say so in `coverage`: an empty list does not mean nobody else reads the contract.
 
@@ -45,6 +47,10 @@ Each consumer is checked against the version it is pinned to: the CLI's rules co
 | `safe` | Nothing the consumer uses changed incompatibly |
 
 A finding touches a used pointer when it is at that pointer, inside it, or above it (removing or retyping `/properties/customer` breaks `/properties/customer/properties/id`). Used pointers are also matched after following local `$ref`s, since findings point at the resolved schema, and requiredness changes also count as changes to the parent's `/required`. A consumer registered without `uses` relies on the whole contract. Each consumer entry lists its matching `findings` (same shape as `contractpulse diff --format json`, BREAKING first) and how many `unrelatedFindings` were left out; consumers are sorted breaking, review, safe, then by slug.
+
+### Review reports
+
+The report endpoints return the same impact as a file a reviewer can attach to a pull request or release ticket (`content-disposition: attachment`, e.g. `contractpulse-review-orders-orders.created-v2.md`). Both formats carry the target (stored version or candidate file, source path, canonical hash), an overall verdict (the worst consumer status), the per-status counts, the coverage note, and for each consumer its pinned version, used pointers, missing pointers and every matching finding with rule, field, direction and before/after values. The JSON report is versioned by `reportVersion` (currently `1`; fields are only added within a version) and its `summary` and `consumers` are exactly what the impact endpoint returns. In Markdown, names, messages and values are escaped so they render literally. For the same data the output only differs in `generatedAt`.
 
 Importing returns `201` with `created: true` for a new version. If the file's canonical hash equals the latest version's (whitespace or key order changes only), the latest version is returned with `200` and `created: false`. Re-importing older content after a change adds a new version, so reverts stay visible in history.
 

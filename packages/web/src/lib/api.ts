@@ -41,6 +41,15 @@ export function apiConfig(env: Record<string, string | undefined> = process.env)
   };
 }
 
+export type ReportFormat = "markdown" | "json";
+
+export interface ReportFile {
+  body: string;
+  contentType: string;
+  /** The API's `content-disposition`, which names the file. */
+  disposition: string | null;
+}
+
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 /**
@@ -48,7 +57,11 @@ type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
  * components only, so the token never reaches the browser.
  */
 export function createApiClient(config: ApiConfig, fetchImpl: FetchLike = fetch) {
-  async function get<T>(segments: readonly string[], query: Record<string, string | number | undefined> = {}) {
+  async function request(
+    segments: readonly string[],
+    query: Record<string, string | number | undefined>,
+    accept: string,
+  ): Promise<Response> {
     if (!config.token) {
       throw new ApiError(401, "NO_TOKEN", "CONTRACTPULSE_API_TOKEN is not set");
     }
@@ -61,7 +74,7 @@ export function createApiClient(config: ApiConfig, fetchImpl: FetchLike = fetch)
     let response: Response;
     try {
       response = await fetchImpl(url.toString(), {
-        headers: { accept: "application/json", authorization: `Bearer ${config.token}` },
+        headers: { accept, authorization: `Bearer ${config.token}` },
         cache: "no-store",
       });
     } catch (error) {
@@ -69,8 +82,8 @@ export function createApiClient(config: ApiConfig, fetchImpl: FetchLike = fetch)
       throw new ApiError(502, "API_UNREACHABLE", `Cannot reach the API at ${config.baseUrl}: ${reason}`);
     }
 
-    const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
+      const body: unknown = await response.json().catch(() => undefined);
       const envelope = (body as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
       throw new ApiError(
         response.status,
@@ -78,7 +91,12 @@ export function createApiClient(config: ApiConfig, fetchImpl: FetchLike = fetch)
         typeof envelope?.message === "string" ? envelope.message : `API returned ${response.status}`,
       );
     }
-    return body as T;
+    return response;
+  }
+
+  async function get<T>(segments: readonly string[], query: Record<string, string | number | undefined> = {}) {
+    const response = await request(segments, query, "application/json");
+    return (await response.json().catch(() => undefined)) as T;
   }
 
   const contractPath = (service: string, contract: string) => ["services", service, "contracts", contract];
@@ -98,6 +116,15 @@ export function createApiClient(config: ApiConfig, fetchImpl: FetchLike = fetch)
       get<ConsumersResponse>([...contractPath(service, contract), "consumers"]),
     impact: (service: string, contract: string, version?: number) =>
       get<StoredImpact>([...contractPath(service, contract), "impact"], { version }),
+    /** A review report file, passed through as the API rendered it. */
+    report: async (service: string, contract: string, version: number, format: ReportFormat): Promise<ReportFile> => {
+      const response = await request([...contractPath(service, contract), "impact", "report"], { version, format }, "*/*");
+      return {
+        body: await response.text(),
+        contentType: response.headers.get("content-type") ?? "application/octet-stream",
+        disposition: response.headers.get("content-disposition"),
+      };
+    },
   };
 }
 

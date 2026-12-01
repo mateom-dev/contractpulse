@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
 import {
   ContractError,
@@ -10,12 +10,15 @@ import {
 import type { Caller, DependencyKey, NewVersion, VersionDetail, VersionSummary } from "./domain.js";
 import { HttpError, KindMismatchError, NotFoundError, SelfDependencyError, UnknownVersionError } from "./errors.js";
 import { computeImpact, type PinnedConsumer } from "./impact.js";
+import { buildReviewReport, renderReport, reportFilename, type ReportFormat, type ReportTarget } from "./report.js";
 import type { RegistryStore } from "./store.js";
 import { hashToken } from "./tokens.js";
 
 export interface AppOptions {
   store: RegistryStore;
   logger?: boolean;
+  /** Time stamped on review reports; tests pin it. */
+  clock?: () => Date;
 }
 
 const slug = z
@@ -60,6 +63,10 @@ const CONSUMER_COVERAGE =
 
 const impactQuery = z
   .object({ version: z.coerce.number().int().min(1).max(2_147_483_647).optional() })
+  .strict();
+
+const reportQuery = impactQuery
+  .extend({ format: z.enum(["markdown", "json"]).default("markdown") })
   .strict();
 
 const createServiceBody = z
@@ -112,6 +119,7 @@ function envelope(code: string, message: string, details?: Record<string, unknow
 
 export function buildApp(options: AppOptions): FastifyInstance {
   const { store } = options;
+  const clock = options.clock ?? (() => new Date());
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: BODY_LIMIT });
 
   app.setErrorHandler((error: unknown, request, reply) => {
@@ -323,20 +331,13 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return { ...computeImpact(target, pinned), coverage: CONSUMER_COVERAGE };
   }
 
-  /** Impact of a stored version (default: the latest) on every registered consumer. */
-  app.get("/v1/workspaces/:workspace/services/:service/contracts/:contract/impact", async (request) => {
-    const params = contractParams.parse(request.params);
-    const query = impactQuery.parse(request.query);
-    const { workspace } = await authorize(request, params.workspace);
-
-    const versions = await store.listVersions(workspace.id, params.service, params.contract);
+  /** The stored version `sequence` (default: the latest) of a contract, parsed, with its public summary. */
+  async function storedTarget(workspaceId: string, service: string, contract: string, sequence?: number) {
+    const versions = await store.listVersions(workspaceId, service, contract);
     if (!versions) throw new NotFoundError("Contract");
-    const sequence = query.version ?? versions[0]?.sequence;
-    const version =
-      sequence === undefined ? null : await store.findVersion(workspace.id, params.service, params.contract, sequence);
+    const wanted = sequence ?? versions[0]?.sequence;
+    const version = wanted === undefined ? null : await store.findVersion(workspaceId, service, contract, wanted);
     if (!version) throw new NotFoundError("Contract version");
-
-    const target = parseStored(version);
     // The file itself is available from the version endpoint; the report only names it.
     const summary: VersionSummary = {
       sequence: version.sequence,
@@ -349,9 +350,66 @@ export function buildApp(options: AppOptions): FastifyInstance {
       importedBy: version.importedBy,
       importedAt: version.importedAt,
     };
+    return { parsed: parseStored(version), summary };
+  }
+
+  /** A candidate contract file from the request body, checked against the contract's kind. Nothing is stored. */
+  async function candidateTarget(workspaceId: string, service: string, contract: string, rawBody: unknown) {
+    const body = importVersionBody.parse(rawBody);
+    const { parsed, sizeBytes } = parseUpload(body.content, body.source.path);
+
+    const versions = await store.listVersions(workspaceId, service, contract);
+    if (!versions) throw new NotFoundError("Contract");
+    const latest = versions[0];
+    if (latest !== undefined && latest.kind !== parsed.kind) throw new KindMismatchError(contract, latest.kind, parsed.kind);
+
+    const candidate = {
+      kind: parsed.kind,
+      declaredVersion: parsed.contractVersion ?? null,
+      specVersion: parsed.specVersion,
+      hash: parsed.hash,
+      sizeBytes,
+      source: { path: body.source.path, repository: body.source.repository ?? null, ref: body.source.ref ?? null },
+      // Sequence of the latest stored version when it has the same canonical content.
+      matchesLatest: latest !== undefined && latest.hash === parsed.hash ? latest.sequence : null,
+    };
+    return { parsed, candidate };
+  }
+
+  /** Send a review report as a download in the requested format. */
+  async function sendReport(
+    reply: FastifyReply,
+    caller: Caller,
+    params: z.infer<typeof contractParams>,
+    format: ReportFormat,
+    target: ReportTarget,
+    parsed: LoadedContract,
+  ) {
+    const report = buildReviewReport({
+      workspace: caller.workspace,
+      provider: params.service,
+      contract: params.contract,
+      target,
+      impact: await impactOf(caller.workspace.id, params.service, params.contract, parsed),
+      generatedAt: clock(),
+    });
+    const { body, contentType } = renderReport(report, format);
+    return reply
+      .header("content-type", contentType)
+      .header("content-disposition", `attachment; filename="${reportFilename(report, format)}"`)
+      .header("cache-control", "no-store")
+      .send(body);
+  }
+
+  /** Impact of a stored version (default: the latest) on every registered consumer. */
+  app.get("/v1/workspaces/:workspace/services/:service/contracts/:contract/impact", async (request) => {
+    const params = contractParams.parse(request.params);
+    const query = impactQuery.parse(request.query);
+    const { workspace } = await authorize(request, params.workspace);
+    const { parsed, summary } = await storedTarget(workspace.id, params.service, params.contract, query.version);
     return {
       target: { stored: true, version: summary },
-      ...(await impactOf(workspace.id, params.service, params.contract, target)),
+      ...(await impactOf(workspace.id, params.service, params.contract, parsed)),
     };
   });
 
@@ -362,31 +420,49 @@ export function buildApp(options: AppOptions): FastifyInstance {
   app.post("/v1/workspaces/:workspace/services/:service/contracts/:contract/impact", async (request) => {
     const params = contractParams.parse(request.params);
     const { workspace } = await authorize(request, params.workspace);
-    const body = importVersionBody.parse(request.body);
-    const { parsed, sizeBytes } = parseUpload(body.content, body.source.path);
-
-    const versions = await store.listVersions(workspace.id, params.service, params.contract);
-    if (!versions) throw new NotFoundError("Contract");
-    const kind = versions[0]?.kind;
-    if (kind !== undefined && kind !== parsed.kind) throw new KindMismatchError(params.contract, kind, parsed.kind);
-
-    const latest = versions[0];
+    const { parsed, candidate } = await candidateTarget(workspace.id, params.service, params.contract, request.body);
     return {
-      target: {
-        stored: false,
-        candidate: {
-          kind: parsed.kind,
-          declaredVersion: parsed.contractVersion ?? null,
-          specVersion: parsed.specVersion,
-          hash: parsed.hash,
-          sizeBytes,
-          source: { path: body.source.path, repository: body.source.repository ?? null, ref: body.source.ref ?? null },
-          // Sequence of the latest stored version when it has the same canonical content.
-          matchesLatest: latest !== undefined && latest.hash === parsed.hash ? latest.sequence : null,
-        },
-      },
+      target: { stored: false, candidate },
       ...(await impactOf(workspace.id, params.service, params.contract, parsed)),
     };
+  });
+
+  /** The stored-version impact as a downloadable review report (`format=markdown` by default, or `json`). */
+  app.get("/v1/workspaces/:workspace/services/:service/contracts/:contract/impact/report", async (request, reply) => {
+    const params = contractParams.parse(request.params);
+    const query = reportQuery.parse(request.query);
+    const caller = await authorize(request, params.workspace);
+    const { parsed, summary } = await storedTarget(caller.workspace.id, params.service, params.contract, query.version);
+    const target: ReportTarget = {
+      stored: true,
+      sequence: summary.sequence,
+      matchesLatest: null,
+      kind: summary.kind,
+      declaredVersion: summary.declaredVersion,
+      specVersion: summary.specVersion,
+      hash: summary.hash,
+      source: summary.source,
+    };
+    return sendReport(reply, caller, params, query.format, target, parsed);
+  });
+
+  /** A candidate file's impact as a review report, e.g. for a pull request comment. Nothing is stored. */
+  app.post("/v1/workspaces/:workspace/services/:service/contracts/:contract/impact/report", async (request, reply) => {
+    const params = contractParams.parse(request.params);
+    const query = reportQuery.omit({ version: true }).strict().parse(request.query);
+    const caller = await authorize(request, params.workspace);
+    const { parsed, candidate } = await candidateTarget(caller.workspace.id, params.service, params.contract, request.body);
+    const target: ReportTarget = {
+      stored: false,
+      sequence: null,
+      matchesLatest: candidate.matchesLatest,
+      kind: candidate.kind,
+      declaredVersion: candidate.declaredVersion,
+      specVersion: candidate.specVersion,
+      hash: candidate.hash,
+      source: candidate.source,
+    };
+    return sendReport(reply, caller, params, query.format, target, parsed);
   });
 
   return app;

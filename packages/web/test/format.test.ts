@@ -58,5 +58,8 @@ describe("format helpers", () => {
 
   it("builds links", () => {
     expect(paths.version("orders", "orders.created", 3)).toBe("/services/orders/contracts/orders.created/versions/3");
+    expect(paths.report("orders", "orders.created", 3, "json")).toBe(
+      "/services/orders/contracts/orders.created/versions/3/report?format=json",
+    );
   });
 });

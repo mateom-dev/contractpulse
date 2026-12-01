@@ -74,3 +74,4 @@ th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.75rem; border-
 .file pre { overflow: auto; max-height: 30rem; font-size: 0.85rem; }
 .file summary { cursor: pointer; font-weight: 600; }
 .findings td:nth-child(2) { min-width: 14rem; }
+.downloads { font-size: 0.9rem; margin: 0.5rem 0; }

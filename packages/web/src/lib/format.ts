@@ -74,4 +74,6 @@ export const paths = {
     `/services/${encodeURIComponent(service)}/contracts/${encodeURIComponent(contract)}`,
   version: (service: string, contract: string, sequence: number) =>
     `${paths.contract(service, contract)}/versions/${sequence}`,
+  report: (service: string, contract: string, sequence: number, format: "markdown" | "json") =>
+    `${paths.version(service, contract, sequence)}/report?format=${format}`,
 };

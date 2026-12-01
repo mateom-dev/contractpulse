@@ -83,4 +83,36 @@ describe("createApiClient", () => {
     });
     expect(calls).toHaveLength(0);
   });
+
+  it("passes a review report file through with its type and file name", async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const fetchImpl = async (url: string, init?: RequestInit) => {
+      calls.push({ url, ...(init ? { init } : {}) });
+      return new Response("# Review report: orders.created\n", {
+        status: 200,
+        headers: {
+          "content-type": "text/markdown; charset=utf-8",
+          "content-disposition": 'attachment; filename="contractpulse-review-orders-orders.created-v2.md"',
+        },
+      });
+    };
+    const file = await createApiClient(config, fetchImpl).report("orders", "orders.created", 2, "markdown");
+    expect(calls[0]?.url).toBe(
+      "http://api.test/v1/workspaces/demo/services/orders/contracts/orders.created/impact/report?version=2&format=markdown",
+    );
+    expect(new Headers(calls[0]?.init?.headers).get("authorization")).toBe(`Bearer ${config.token}`);
+    expect(file).toEqual({
+      body: "# Review report: orders.created\n",
+      contentType: "text/markdown; charset=utf-8",
+      disposition: 'attachment; filename="contractpulse-review-orders-orders.created-v2.md"',
+    });
+  });
+
+  it("turns a failed report download into ApiError", async () => {
+    const { fetchImpl } = recorder(404, { error: { code: "NOT_FOUND", message: "Contract version not found" } });
+    await expect(createApiClient(config, fetchImpl).report("orders", "orders.created", 9, "json")).rejects.toMatchObject({
+      status: 404,
+      code: "NOT_FOUND",
+    });
+  });
 });
