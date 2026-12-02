@@ -44,6 +44,8 @@ model Service {
   contracts   Contract[]
   /// Contracts of other services this service consumes
   consumes    Dependency[]
+  /// Waivers that cover only this service as a consumer
+  waivers     Waiver[]
 
   @@unique([workspaceId, slug])
   @@unique([workspaceId, id])
@@ -63,6 +65,7 @@ model Contract {
   service     Service           @relation(fields: [workspaceId, serviceId], references: [workspaceId, id], onDelete: Cascade)
   versions    ContractVersion[]
   consumers   Dependency[]
+  waivers     Waiver[]
 
   @@unique([serviceId, name])
   @@unique([workspaceId, id])
@@ -124,4 +127,51 @@ model Dependency {
   @@unique([consumerServiceId, contractId])
   @@index([workspaceId, contractId])
   @@map("dependencies")
+}
+
+/// A time-limited exception for findings of one rule at one pointer of a
+/// contract, for one consumer or (consumer null) all of them. Rows are never
+/// deleted by the application; a trigger allows only the one-time revocation
+/// update. Every change is also recorded in `waiver_events`.
+model Waiver {
+  id                String        @id @default(uuid()) @db.Uuid
+  workspaceId       String        @map("workspace_id") @db.Uuid
+  contractId        String        @map("contract_id") @db.Uuid
+  /// Null covers every consumer of the contract
+  consumerServiceId String?       @map("consumer_service_id") @db.Uuid
+  /// CLI rule id, e.g. `field.removed`
+  rule              String
+  /// JSON Pointer matched against a finding's old or new pointer; "" is the root
+  pointer           String
+  reason            String
+  createdBy         String        @map("created_by")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// At most 90 days after `createdAt` (CHECK in the migration)
+  expiresAt         DateTime      @map("expires_at") @db.Timestamptz(3)
+  revokedAt         DateTime?     @map("revoked_at") @db.Timestamptz(3)
+  revokedBy         String?       @map("revoked_by")
+  revokeReason      String?       @map("revoke_reason")
+  contract          Contract      @relation(fields: [workspaceId, contractId], references: [workspaceId, id], onDelete: Cascade)
+  consumer          Service?      @relation(fields: [workspaceId, consumerServiceId], references: [workspaceId, id], onDelete: Cascade)
+  events            WaiverEvent[]
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, contractId, createdAt])
+  @@map("waivers")
+}
+
+/// Audit history of a waiver: `created`, then at most one `revoked`. Append-only.
+model WaiverEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  waiverId    String   @map("waiver_id") @db.Uuid
+  /// `created` or `revoked` (CHECK in the migration)
+  action      String
+  actor       String
+  note        String
+  at          DateTime @default(now()) @db.Timestamptz(3)
+  waiver      Waiver   @relation(fields: [workspaceId, waiverId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([waiverId, action])
+  @@map("waiver_events")
 }

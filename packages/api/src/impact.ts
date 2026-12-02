@@ -12,6 +12,13 @@
  * `$ref`s, because findings point at the resolved schema. A used pointer that
  * no longer exists in the target makes the consumer need a review even when
  * no rule fired, so a gap in the rules can't hide a consumer.
+ *
+ * Waivers: a finding that counts against a consumer is set aside when an
+ * active waiver of the contract names its rule and its old or new pointer and
+ * covers that consumer (or every consumer). Waived findings are still listed,
+ * with the waiver, and don't decide the status. A waiver that has expired or
+ * was revoked waives nothing; when it would have matched, its id is listed so
+ * a reviewer sees why a finding came back. Missing pointers can't be waived.
  */
 import {
   VERDICT_ORDER,
@@ -25,7 +32,7 @@ import {
   type LoadedContract,
   type Verdict,
 } from "@contractpulse/cli";
-import type { Dependency } from "./domain.js";
+import { waiverState, type Dependency, type Waiver } from "./domain.js";
 
 /**
  * `breaking`: a BREAKING finding touches what the consumer uses.
@@ -48,6 +55,22 @@ export interface ConsumerImpact {
   unrelatedFindings: number;
   /** Used pointers that don't exist in the target. */
   missingPointers: string[];
+  /** Findings that touch what the consumer uses but are set aside by an active waiver. */
+  waived: WaivedFinding[];
+  /** Expired or revoked waivers that would have matched one of `findings`; they no longer apply. */
+  lapsedWaivers: string[];
+}
+
+export interface WaivedFinding {
+  waiverId: string;
+  expiresAt: string;
+  finding: JsonFinding;
+}
+
+export interface ImpactOptions {
+  /** Waivers of the contract; only those active at `now` apply. */
+  waivers?: readonly Waiver[];
+  now?: Date;
 }
 
 export interface ImpactSummary {
@@ -55,6 +78,8 @@ export interface ImpactSummary {
   breaking: number;
   review: number;
   safe: number;
+  /** Findings set aside by waivers, over all consumers. */
+  waived: number;
 }
 
 export interface PinnedConsumer {
@@ -121,8 +146,21 @@ function byVerdict(findings: readonly Finding[]): Finding[] {
 
 const STATUS_FOR: Record<Verdict, ImpactStatus> = { BREAKING: "breaking", UNKNOWN: "review", SAFE: "safe" };
 
+/** The waiver covers this finding for this consumer, whatever its state. */
+function waiverMatches(waiver: Waiver, finding: Finding, consumerSlug: string): boolean {
+  return (
+    waiver.rule === finding.rule &&
+    (waiver.pointer === finding.oldPointer || waiver.pointer === finding.newPointer) &&
+    (waiver.consumer === null || waiver.consumer === consumerSlug)
+  );
+}
+
 /** Impact of `target` on one consumer. Throws CompareError when the kinds differ. */
-export function consumerImpact(target: LoadedContract, entry: PinnedConsumer): ConsumerImpact {
+export function consumerImpact(
+  target: LoadedContract,
+  entry: PinnedConsumer,
+  options: ImpactOptions = {},
+): ConsumerImpact {
   const { dependency, pinned } = entry;
   const findings = compareContracts(pinned, target);
 
@@ -141,7 +179,32 @@ export function consumerImpact(target: LoadedContract, entry: PinnedConsumer): C
     missingPointers = dependency.uses.filter((pointer) => getAtPointer(target.document, pointer) === undefined);
   }
 
-  let status = STATUS_FOR[overallVerdict(relevant)];
+  const now = options.now ?? new Date();
+  const candidates = (options.waivers ?? []).filter(
+    (waiver) => waiver.consumer === null || waiver.consumer === dependency.consumer.slug,
+  );
+  const active = candidates.filter((waiver) => waiverState(waiver, now) === "active");
+  const lapsed = candidates.filter((waiver) => waiverState(waiver, now) !== "active");
+
+  const counted: Finding[] = [];
+  const waived: WaivedFinding[] = [];
+  const lapsedWaivers = new Set<string>();
+  for (const finding of byVerdict(relevant)) {
+    // SAFE findings never count, so there is nothing to waive.
+    const waiver =
+      finding.verdict === "SAFE"
+        ? undefined
+        : active.find((item) => waiverMatches(item, finding, dependency.consumer.slug));
+    if (waiver) {
+      waived.push({ waiverId: waiver.id, expiresAt: waiver.expiresAt.toISOString(), finding: jsonFinding(finding) });
+      continue;
+    }
+    counted.push(finding);
+    if (finding.verdict === "SAFE") continue;
+    for (const item of lapsed) if (waiverMatches(item, finding, dependency.consumer.slug)) lapsedWaivers.add(item.id);
+  }
+
+  let status = STATUS_FOR[overallVerdict(counted)];
   if (status === "safe" && missingPointers.length > 0) status = "review";
 
   return {
@@ -150,9 +213,11 @@ export function consumerImpact(target: LoadedContract, entry: PinnedConsumer): C
     uses: dependency.uses,
     status,
     upToDate: pinned.hash === target.hash,
-    findings: byVerdict(relevant).map(jsonFinding),
+    findings: byVerdict(counted).map(jsonFinding),
     unrelatedFindings: findings.length - relevant.length,
     missingPointers,
+    waived,
+    lapsedWaivers: [...lapsedWaivers].sort(),
   };
 }
 
@@ -160,9 +225,10 @@ export function consumerImpact(target: LoadedContract, entry: PinnedConsumer): C
 export function computeImpact(
   target: LoadedContract,
   consumers: readonly PinnedConsumer[],
+  options: ImpactOptions = {},
 ): { summary: ImpactSummary; consumers: ConsumerImpact[] } {
   const impacts = consumers
-    .map((entry) => consumerImpact(target, entry))
+    .map((entry) => consumerImpact(target, entry, options))
     .sort(
       (a, b) =>
         STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
@@ -170,7 +236,13 @@ export function computeImpact(
     );
   const count = (status: ImpactStatus) => impacts.filter((impact) => impact.status === status).length;
   return {
-    summary: { consumers: impacts.length, breaking: count("breaking"), review: count("review"), safe: count("safe") },
+    summary: {
+      consumers: impacts.length,
+      breaking: count("breaking"),
+      review: count("review"),
+      safe: count("safe"),
+      waived: impacts.reduce((total, impact) => total + impact.waived.length, 0),
+    },
     consumers: impacts,
   };
 }

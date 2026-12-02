@@ -15,14 +15,22 @@ import type {
   ServiceSummary,
   VersionDetail,
   VersionSummary,
+  NewWaiver,
+  Waiver,
+  WaiverDetail,
+  WaiverEvent,
+  WaiverKey,
+  WaiverRevocation,
   Workspace,
 } from "./domain.js";
+import { waiverState } from "./domain.js";
 import {
   KindMismatchError,
   NotFoundError,
   SelfDependencyError,
   SlugTakenError,
   UnknownVersionError,
+  WaiverNotActiveError,
 } from "./errors.js";
 import type { RegistryStore } from "./store.js";
 import { hashToken } from "./tokens.js";
@@ -53,6 +61,13 @@ interface StoredDependency {
   updatedAt: Date;
 }
 
+interface StoredWaiver extends Omit<Waiver, "provider" | "contract" | "consumer"> {
+  workspaceId: string;
+  contractId: string;
+  consumerServiceId: string | null;
+  events: WaiverEvent[];
+}
+
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const byProviderThenContract = (a: Dependency, b: Dependency) =>
   compare(a.provider.slug, b.provider.slug) || compare(a.contract.name, b.contract.name);
@@ -78,6 +93,7 @@ export class MemoryRegistryStore implements RegistryStore {
   private readonly services: StoredService[] = [];
   private readonly contracts: StoredContract[] = [];
   private readonly dependencies: StoredDependency[] = [];
+  private readonly waivers: StoredWaiver[] = [];
   private clock: () => Date;
 
   constructor(options: { clock?: () => Date } = {}) {
@@ -264,6 +280,109 @@ export class MemoryRegistryStore implements RegistryStore {
       .filter((item) => item.workspaceId === workspaceId && item.contractId === contract.id)
       .map((item) => this.publicDependency(item))
       .sort((a, b) => compare(a.consumer.slug, b.consumer.slug));
+  }
+
+  async createWaiver(workspaceId: string, key: WaiverKey, input: NewWaiver): Promise<WaiverDetail> {
+    const provider = this.service(workspaceId, key.providerSlug);
+    const contract = provider && this.contract(provider, key.contractName);
+    if (!provider || !contract) throw new NotFoundError("Contract");
+    let consumerServiceId: string | null = null;
+    if (input.consumerSlug !== null) {
+      const consumer = this.service(workspaceId, input.consumerSlug);
+      if (!consumer) throw new NotFoundError("Consumer service");
+      if (consumer.id === provider.id) throw new SelfDependencyError(consumer.slug);
+      consumerServiceId = consumer.id;
+    }
+    const stored: StoredWaiver = {
+      id: randomUUID(),
+      workspaceId,
+      contractId: contract.id,
+      consumerServiceId,
+      rule: input.rule,
+      pointer: input.pointer,
+      reason: input.reason,
+      createdBy: input.createdBy,
+      createdAt: input.createdAt,
+      expiresAt: input.expiresAt,
+      revokedAt: null,
+      revokedBy: null,
+      revokeReason: null,
+      events: [{ action: "created", actor: input.createdBy, note: input.reason, at: input.createdAt }],
+    };
+    this.waivers.push(stored);
+    return this.waiverDetail(stored);
+  }
+
+  async listWaivers(workspaceId: string, key: WaiverKey): Promise<Waiver[] | null> {
+    const provider = this.service(workspaceId, key.providerSlug);
+    const contract = provider && this.contract(provider, key.contractName);
+    if (!contract) return null;
+    return this.waivers
+      .filter((item) => item.workspaceId === workspaceId && item.contractId === contract.id)
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => b.item.createdAt.getTime() - a.item.createdAt.getTime() || b.index - a.index)
+      .map(({ item }) => this.publicWaiver(item));
+  }
+
+  async findWaiver(workspaceId: string, key: WaiverKey, waiverId: string): Promise<WaiverDetail | null> {
+    const stored = this.storedWaiver(workspaceId, key, waiverId);
+    return stored ? this.waiverDetail(stored) : null;
+  }
+
+  async revokeWaiver(
+    workspaceId: string,
+    key: WaiverKey,
+    waiverId: string,
+    input: WaiverRevocation,
+  ): Promise<WaiverDetail> {
+    const stored = this.storedWaiver(workspaceId, key, waiverId);
+    if (!stored) throw new NotFoundError("Waiver");
+    const state = waiverState(stored, input.at);
+    if (state !== "active") throw new WaiverNotActiveError(state);
+    stored.revokedAt = input.at;
+    stored.revokedBy = input.revokedBy;
+    stored.revokeReason = input.reason;
+    stored.events.push({ action: "revoked", actor: input.revokedBy, note: input.reason, at: input.at });
+    return this.waiverDetail(stored);
+  }
+
+  private storedWaiver(workspaceId: string, key: WaiverKey, waiverId: string): StoredWaiver | undefined {
+    const provider = this.service(workspaceId, key.providerSlug);
+    const contract = provider && this.contract(provider, key.contractName);
+    if (!contract) return undefined;
+    return this.waivers.find(
+      (item) => item.workspaceId === workspaceId && item.contractId === contract.id && item.id === waiverId,
+    );
+  }
+
+  private publicWaiver(stored: StoredWaiver): Waiver {
+    const contract = this.contracts.find((item) => item.id === stored.contractId);
+    const provider = contract && this.services.find((service) => service.id === contract.serviceId);
+    if (!contract || !provider) throw new Error("dangling waiver");
+    const consumer =
+      stored.consumerServiceId === null
+        ? null
+        : this.services.find((service) => service.id === stored.consumerServiceId)?.slug;
+    if (consumer === undefined) throw new Error("dangling waiver consumer");
+    return {
+      id: stored.id,
+      provider: provider.slug,
+      contract: contract.name,
+      consumer,
+      rule: stored.rule,
+      pointer: stored.pointer,
+      reason: stored.reason,
+      createdBy: stored.createdBy,
+      createdAt: stored.createdAt,
+      expiresAt: stored.expiresAt,
+      revokedAt: stored.revokedAt,
+      revokedBy: stored.revokedBy,
+      revokeReason: stored.revokeReason,
+    };
+  }
+
+  private waiverDetail(stored: StoredWaiver): WaiverDetail {
+    return { ...this.publicWaiver(stored), events: stored.events.map((event) => ({ ...event })) };
   }
 
   private findDependency(consumerServiceId: string, contractId: string): StoredDependency | undefined {

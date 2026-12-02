@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type { ContractKind } from "@contractpulse/cli";
+import type { ContractKind, RuleId } from "@contractpulse/cli";
 import type {
   AddVersionResult,
   Caller,
@@ -15,13 +15,21 @@ import type {
   ServiceSummary,
   VersionDetail,
   VersionSummary,
+  NewWaiver,
+  Waiver,
+  WaiverDetail,
+  WaiverEvent,
+  WaiverKey,
+  WaiverRevocation,
 } from "./domain.js";
+import { waiverState } from "./domain.js";
 import {
   KindMismatchError,
   NotFoundError,
   SelfDependencyError,
   SlugTakenError,
   UnknownVersionError,
+  WaiverNotActiveError,
 } from "./errors.js";
 import type { RegistryStore } from "./store.js";
 
@@ -93,6 +101,36 @@ function toDependency(row: DependencyRow): Dependency {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+const waiverInclude = {
+  contract: { select: { name: true, service: { select: { slug: true } } } },
+  consumer: { select: { slug: true } },
+} satisfies Prisma.WaiverInclude;
+
+type WaiverRow = Prisma.WaiverGetPayload<{ include: typeof waiverInclude }>;
+
+function toWaiver(row: WaiverRow): Waiver {
+  return {
+    id: row.id,
+    provider: row.contract.service.slug,
+    contract: row.contract.name,
+    consumer: row.consumer?.slug ?? null,
+    rule: row.rule as RuleId,
+    pointer: row.pointer,
+    reason: row.reason,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
+    revokedAt: row.revokedAt,
+    revokedBy: row.revokedBy,
+    revokeReason: row.revokeReason,
+  };
+}
+
+function toWaiverEvent(row: { action: string; actor: string; note: string; at: Date }): WaiverEvent {
+  if (row.action !== "created" && row.action !== "revoked") throw new Error(`unexpected waiver action ${row.action}`);
+  return { action: row.action, actor: row.actor, note: row.note, at: row.at };
 }
 
 function toService(row: { id: string; slug: string; name: string; description: string | null; createdAt: Date }): Service {
@@ -328,6 +366,109 @@ export class PrismaRegistryStore implements RegistryStore {
       orderBy: { consumer: { slug: "asc" } },
     });
     return rows.map(toDependency);
+  }
+
+  async createWaiver(workspaceId: string, key: WaiverKey, input: NewWaiver): Promise<WaiverDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const contract = await tx.contract.findFirst({
+        where: { workspaceId, name: key.contractName, service: { workspaceId, slug: key.providerSlug } },
+        select: { id: true, serviceId: true },
+      });
+      if (!contract) throw new NotFoundError("Contract");
+      let consumerServiceId: string | null = null;
+      if (input.consumerSlug !== null) {
+        const consumer = await tx.service.findUnique({
+          where: { workspaceId_slug: { workspaceId, slug: input.consumerSlug } },
+          select: { id: true, slug: true },
+        });
+        if (!consumer) throw new NotFoundError("Consumer service");
+        if (consumer.id === contract.serviceId) throw new SelfDependencyError(consumer.slug);
+        consumerServiceId = consumer.id;
+      }
+      const row = await tx.waiver.create({
+        data: {
+          workspaceId,
+          contractId: contract.id,
+          consumerServiceId,
+          rule: input.rule,
+          pointer: input.pointer,
+          reason: input.reason,
+          createdBy: input.createdBy,
+          createdAt: input.createdAt,
+          expiresAt: input.expiresAt,
+        },
+        select: { id: true },
+      });
+      await tx.waiverEvent.create({
+        data: { workspaceId, waiverId: row.id, action: "created", actor: input.createdBy, note: input.reason, at: input.createdAt },
+      });
+      return this.waiverDetailIn(tx, row.id);
+    });
+  }
+
+  async listWaivers(workspaceId: string, key: WaiverKey): Promise<Waiver[] | null> {
+    const contract = await this.findContract(workspaceId, key.providerSlug, key.contractName);
+    if (!contract) return null;
+    const rows = await this.prisma.waiver.findMany({
+      where: { workspaceId, contractId: contract.id },
+      include: waiverInclude,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+    return rows.map(toWaiver);
+  }
+
+  async findWaiver(workspaceId: string, key: WaiverKey, waiverId: string): Promise<WaiverDetail | null> {
+    const contract = await this.findContract(workspaceId, key.providerSlug, key.contractName);
+    if (!contract) return null;
+    const row = await this.prisma.waiver.findFirst({
+      where: { workspaceId, contractId: contract.id, id: waiverId },
+      include: { ...waiverInclude, events: { orderBy: [{ at: "asc" }, { action: "asc" }] } },
+    });
+    return row ? { ...toWaiver(row), events: row.events.map(toWaiverEvent) } : null;
+  }
+
+  async revokeWaiver(
+    workspaceId: string,
+    key: WaiverKey,
+    waiverId: string,
+    input: WaiverRevocation,
+  ): Promise<WaiverDetail> {
+    return this.prisma.$transaction(async (tx) => {
+      const contract = await tx.contract.findFirst({
+        where: { workspaceId, name: key.contractName, service: { workspaceId, slug: key.providerSlug } },
+        select: { id: true },
+      });
+      if (!contract) throw new NotFoundError("Waiver");
+      // Lock the row so two concurrent revocations can't both see it active.
+      const [locked] = await tx.$queryRaw<{ revoked_at: Date | null; expires_at: Date }[]>`
+        SELECT revoked_at, expires_at FROM waivers
+        WHERE workspace_id = ${workspaceId}::uuid AND contract_id = ${contract.id}::uuid AND id = ${waiverId}::uuid
+        FOR UPDATE`;
+      if (!locked) throw new NotFoundError("Waiver");
+      const state = waiverState({ revokedAt: locked.revoked_at, expiresAt: locked.expires_at }, input.at);
+      if (state !== "active") throw new WaiverNotActiveError(state);
+
+      await tx.waiver.update({
+        where: { id: waiverId },
+        data: {
+          revokedAt: input.at,
+          revokedBy: input.revokedBy,
+          revokeReason: input.reason,
+        },
+      });
+      await tx.waiverEvent.create({
+        data: { workspaceId, waiverId, action: "revoked", actor: input.revokedBy, note: input.reason, at: input.at },
+      });
+      return this.waiverDetailIn(tx, waiverId);
+    });
+  }
+
+  private async waiverDetailIn(tx: Prisma.TransactionClient, waiverId: string): Promise<WaiverDetail> {
+    const row = await tx.waiver.findUniqueOrThrow({
+      where: { id: waiverId },
+      include: { ...waiverInclude, events: { orderBy: [{ at: "asc" }, { action: "asc" }] } },
+    });
+    return { ...toWaiver(row), events: row.events.map(toWaiverEvent) };
   }
 
   private findContract(workspaceId: string, serviceSlug: string, contractName: string) {

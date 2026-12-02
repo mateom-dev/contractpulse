@@ -12,6 +12,11 @@ import type {
   ServiceSummary,
   VersionDetail,
   VersionSummary,
+  NewWaiver,
+  Waiver,
+  WaiverDetail,
+  WaiverKey,
+  WaiverRevocation,
 } from "./domain.js";
 
 /**
@@ -62,4 +67,20 @@ export interface RegistryStore {
   listDependencies(workspaceId: string, consumerSlug: string): Promise<Dependency[] | null>;
   /** Registered consumers of a contract, by consumer slug; null for an unknown contract. */
   listConsumers(workspaceId: string, providerSlug: string, contractName: string): Promise<Dependency[] | null>;
+
+  /**
+   * Record a waiver and its `created` event. Throws NotFoundError for an unknown
+   * contract or consumer service and SelfDependencyError when the consumer is
+   * the provider itself.
+   */
+  createWaiver(workspaceId: string, key: WaiverKey, input: NewWaiver): Promise<WaiverDetail>;
+  /** Every waiver of the contract, newest first; null for an unknown contract. */
+  listWaivers(workspaceId: string, key: WaiverKey): Promise<Waiver[] | null>;
+  findWaiver(workspaceId: string, key: WaiverKey, waiverId: string): Promise<WaiverDetail | null>;
+  /**
+   * Revoke a waiver that is still active at `input.at` and record a `revoked`
+   * event. Throws NotFoundError for an unknown waiver and WaiverNotActiveError
+   * when it is already revoked or expired.
+   */
+  revokeWaiver(workspaceId: string, key: WaiverKey, waiverId: string, input: WaiverRevocation): Promise<WaiverDetail>;
 }

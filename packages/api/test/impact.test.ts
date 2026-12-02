@@ -96,7 +96,7 @@ describe("impact of a stored version", () => {
 
     expect(body.target).toMatchObject({ stored: true, version: { sequence: 2 } });
     expect(body.target.version).not.toHaveProperty("content");
-    expect(body.summary).toEqual({ consumers: 5, breaking: 2, review: 1, safe: 2 });
+    expect(body.summary).toEqual({ consumers: 5, breaking: 2, review: 1, safe: 2, waived: 0 });
     expect(statuses(body)).toEqual([
       ["billing", "breaking", ["field.removed", "required.removed"]],
       ["shipping", "breaking", ["type.changed"]],
@@ -122,14 +122,14 @@ describe("impact of a stored version", () => {
     expect(body.target).toMatchObject({ stored: true, version: { sequence: 1 } });
     // Going back to v1 restores customerId and orderId's type for the v1 consumers,
     // and is judged on its own for reporting, which is pinned to v2.
-    expect(body.summary).toEqual({ consumers: 5, breaking: 1, review: 0, safe: 4 });
+    expect(body.summary).toEqual({ consumers: 5, breaking: 1, review: 0, safe: 4, waived: 0 });
     expect(body.consumers[0]).toMatchObject({ consumer: { slug: "reporting" }, status: "breaking", upToDate: false });
   });
 
   it("reports an empty list, with the coverage note, for a contract nobody registered", async () => {
     await call("POST", `${WS}/services/billing/contracts/invoices.issued/versions`, { content: ORDERS_V1, source: SOURCE });
     const body = (await call("GET", `${WS}/services/billing/contracts/invoices.issued/impact`)).json<ImpactBody>();
-    expect(body.summary).toEqual({ consumers: 0, breaking: 0, review: 0, safe: 0 });
+    expect(body.summary).toEqual({ consumers: 0, breaking: 0, review: 0, safe: 0, waived: 0 });
     expect(body.consumers).toEqual([]);
     expect(body.coverage).toMatch(/unregistered clients/);
   });
@@ -274,6 +274,6 @@ describe("matching findings to what a consumer uses", () => {
       { dependency: named("z", []), pinned: before },
     ]);
     expect(result.consumers.map((entry) => entry.consumer.slug)).toEqual(["z", "a", "b"]);
-    expect(result.summary).toEqual({ consumers: 3, breaking: 1, review: 0, safe: 2 });
+    expect(result.summary).toEqual({ consumers: 3, breaking: 1, review: 0, safe: 2, waived: 0 });
   });
 });
