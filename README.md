@@ -77,6 +77,7 @@ flowchart LR
 ## Documentation
 
 - [Initial rule scope](docs/rule-scope.md) — supported inputs, verdicts, direction and the first compatibility rules
+- [Pull request check](docs/pr-check.md) — comparing a pull request's contracts with its base, the GitHub Actions workflow and the local simulation
 - [Registry API](packages/api/README.md) — workspaces, services and contract version history
 
 ## Getting started
@@ -110,6 +111,15 @@ node packages/cli/dist/index.js diff --format json --fail-on unknown old.json ne
 | 1 | A finding at or above `--fail-on` | A file is invalid |
 | 2 | Usage error | Usage error |
 | 3 | A file is not a valid contract, or the two are of different kinds (with `--format json`, an error report is printed) | — |
+
+### Pull request check
+
+`pr-check` compares every contract in two folders — a pull request's base and head — and prints a Markdown report; `.github/workflows/contract-check.yml` runs it on each pull request and writes the report to the job summary. Exit codes match `diff`, plus 3 when a proposed contract is invalid. See [docs/pr-check.md](docs/pr-check.md).
+
+```sh
+node packages/cli/dist/index.js pr-check --base base/contracts --head contracts
+scripts/pr-check-demo.sh   # local simulation from the fixtures, labelled as such
+```
 
 ### Registry
 

@@ -1,0 +1,66 @@
+name: Contract check
+
+# Compares every contract under CONTRACT_DIR on the pull request's base commit
+# with the same files in the pull request, and writes the report to the job
+# summary. Runs on `pull_request` (never `pull_request_target`), so a pull
+# request from a fork gets a read-only token and its files are only parsed,
+# never executed.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: contract-check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Contracts this repository publishes. Other repositories point it at their own folder.
+  CONTRACT_DIR: fixtures/contracts
+  # Lowest verdict that fails the check: breaking, unknown or never.
+  FAIL_ON: breaking
+
+jobs:
+  contracts:
+    name: Contract compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Build the CLI
+        run: pnpm --filter @contractpulse/cli build
+
+      - name: Check out the base commit next to the pull request
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          # A pull request that adds the folder has nothing to compare against.
+          mkdir -p "$RUNNER_TEMP/base/$CONTRACT_DIR" "$CONTRACT_DIR"
+
+      - name: Compare contracts
+        run: |
+          set +e
+          node packages/cli/dist/index.js pr-check \
+            --base "$RUNNER_TEMP/base/$CONTRACT_DIR" \
+            --head "$CONTRACT_DIR" \
+            --fail-on "$FAIL_ON" \
+            --title "Contract check: $CONTRACT_DIR" > "$RUNNER_TEMP/contract-check.md"
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/contract-check.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/contract-check.md"
+          exit "$status"

@@ -14,3 +14,7 @@ export type { Direction, Finding, RuleId, Verdict } from "./rules/finding.js";
 export { VERDICT_ORDER, jsonFinding } from "./report/json.js";
 export type { JsonFinding } from "./report/json.js";
 export { DIRECTION_LABELS, describeLocation, formatValue } from "./report/text.js";
+export { MAX_CONTRACT_FILES, PrCheckError, listContractFiles, runPrCheck } from "./pr-check.js";
+export type { FileResult, FileStatus, PrCheckResult } from "./pr-check.js";
+export { MAX_FINDINGS_PER_FILE, escapeMarkdown, formatMarkdown } from "./report/markdown.js";
+export type { MarkdownOptions } from "./report/markdown.js";
