@@ -1,0 +1,13 @@
+{
+  "description": "values of an open map change type",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "type.changed",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/properties/metadata/additionalProperties",
+      "newPointer": "/properties/metadata/additionalProperties"
+    }
+  ]
+}

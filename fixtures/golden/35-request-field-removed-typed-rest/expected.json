@@ -1,0 +1,13 @@
+{
+  "description": "request field removed, extra values now checked by an additionalProperties schema",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "field.removed",
+      "verdict": "UNKNOWN",
+      "direction": "request",
+      "oldPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/giftNote",
+      "newPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/giftNote"
+    }
+  ]
+}

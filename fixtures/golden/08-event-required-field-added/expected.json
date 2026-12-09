@@ -1,0 +1,13 @@
+{
+  "description": "new required placedAt: consumers always receive it",
+  "verdict": "SAFE",
+  "findings": [
+    {
+      "rule": "field.added.required",
+      "verdict": "SAFE",
+      "direction": "response",
+      "oldPointer": "/properties/placedAt",
+      "newPointer": "/properties/placedAt"
+    }
+  ]
+}

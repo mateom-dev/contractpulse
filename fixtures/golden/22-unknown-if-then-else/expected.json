@@ -1,0 +1,13 @@
+{
+  "description": "conditional requiredness added at the root",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "",
+      "newPointer": ""
+    }
+  ]
+}

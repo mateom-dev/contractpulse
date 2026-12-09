@@ -1,0 +1,13 @@
+{
+  "description": "change inside $defs is reported at the referenced schema",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "type.widened",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/$defs/Money/properties/amount",
+      "newPointer": "/$defs/Money/properties/amount"
+    }
+  ]
+}

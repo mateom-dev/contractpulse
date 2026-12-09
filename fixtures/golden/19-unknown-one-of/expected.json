@@ -1,0 +1,13 @@
+{
+  "description": "oneOf gains a branch",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/properties/payment",
+      "newPointer": "/properties/payment"
+    }
+  ]
+}

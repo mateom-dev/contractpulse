@@ -1,0 +1,13 @@
+{
+  "description": "a plain string becomes anyOf",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/properties/ref",
+      "newPointer": "/properties/ref"
+    }
+  ]
+}

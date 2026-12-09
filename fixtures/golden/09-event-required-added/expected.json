@@ -1,0 +1,13 @@
+{
+  "description": "existing currency becomes required: consumers always receive it",
+  "verdict": "SAFE",
+  "findings": [
+    {
+      "rule": "required.added",
+      "verdict": "SAFE",
+      "direction": "response",
+      "oldPointer": "/properties/currency",
+      "newPointer": "/properties/currency"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "description": "OpenAPI 3.0 nullable: true added to a response field",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "type.widened",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/paths/~1orders/post/responses/201/content/application~1json/schema/properties/shippedAt",
+      "newPointer": "/paths/~1orders/post/responses/201/content/application~1json/schema/properties/shippedAt"
+    }
+  ]
+}

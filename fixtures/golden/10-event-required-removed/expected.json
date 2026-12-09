@@ -1,0 +1,13 @@
+{
+  "description": "currency no longer required: consumers may stop receiving it",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "required.removed",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/properties/currency",
+      "newPointer": "/properties/currency"
+    }
+  ]
+}

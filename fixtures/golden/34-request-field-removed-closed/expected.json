@@ -1,0 +1,13 @@
+{
+  "description": "request field removed with additionalProperties false",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "field.removed",
+      "verdict": "BREAKING",
+      "direction": "request",
+      "oldPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/giftNote",
+      "newPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/giftNote"
+    }
+  ]
+}

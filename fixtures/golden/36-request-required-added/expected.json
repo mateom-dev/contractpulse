@@ -1,0 +1,20 @@
+{
+  "description": "request: existing field becomes required and a new required field appears",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "required.added",
+      "verdict": "BREAKING",
+      "direction": "request",
+      "oldPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/quantity",
+      "newPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/quantity"
+    },
+    {
+      "rule": "field.added.required",
+      "verdict": "BREAKING",
+      "direction": "request",
+      "oldPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/warehouse",
+      "newPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/warehouse"
+    }
+  ]
+}

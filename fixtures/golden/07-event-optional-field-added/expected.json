@@ -1,0 +1,13 @@
+{
+  "description": "new optional channel: consumers ignore what they do not read",
+  "verdict": "SAFE",
+  "findings": [
+    {
+      "rule": "field.added.optional",
+      "verdict": "SAFE",
+      "direction": "response",
+      "oldPointer": "/properties/channel",
+      "newPointer": "/properties/channel"
+    }
+  ]
+}

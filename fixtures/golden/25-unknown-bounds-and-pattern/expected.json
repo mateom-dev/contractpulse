@@ -1,0 +1,20 @@
+{
+  "description": "pattern and maxLength change: one UNKNOWN each",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/properties/sku/pattern",
+      "newPointer": "/properties/sku/pattern"
+    },
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/properties/sku/maxLength",
+      "newPointer": "/properties/sku/maxLength"
+    }
+  ]
+}

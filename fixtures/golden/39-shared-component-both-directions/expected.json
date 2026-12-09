@@ -1,0 +1,20 @@
+{
+  "description": "field removed from a schema used by request and response: SAFE in, BREAKING out",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "field.removed",
+      "verdict": "SAFE",
+      "direction": "request",
+      "oldPointer": "/components/schemas/Order/properties/giftNote",
+      "newPointer": "/components/schemas/Order/properties/giftNote"
+    },
+    {
+      "rule": "field.removed",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/components/schemas/Order/properties/giftNote",
+      "newPointer": "/components/schemas/Order/properties/giftNote"
+    }
+  ]
+}

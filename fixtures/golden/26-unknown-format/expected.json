@@ -1,0 +1,13 @@
+{
+  "description": "format date \u2192 date-time",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/properties/placedOn/format",
+      "newPointer": "/properties/placedOn/format"
+    }
+  ]
+}

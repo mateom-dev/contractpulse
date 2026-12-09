@@ -27,7 +27,7 @@ export interface SchemaRoot {
 }
 
 /** Keywords whose meaning the rules do not model yet (docs/rule-scope.md). */
-const UNSUPPORTED_KEYWORDS = [
+export const UNSUPPORTED_KEYWORDS = [
   "allOf",
   "anyOf",
   "oneOf",
@@ -46,7 +46,7 @@ const UNSUPPORTED_KEYWORDS = [
 ] as const;
 
 /** Value constraints that are reported as UNKNOWN when they change. */
-const CONSTRAINT_KEYWORDS = [
+export const CONSTRAINT_KEYWORDS = [
   "enum",
   "const",
   "pattern",

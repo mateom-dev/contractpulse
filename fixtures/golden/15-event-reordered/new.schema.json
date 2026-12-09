@@ -1,0 +1,19 @@
+{
+  "required": [
+    "note",
+    "orderId"
+  ],
+  "properties": {
+    "note": {
+      "type": [
+        "null",
+        "string"
+      ]
+    },
+    "orderId": {
+      "type": "string"
+    }
+  },
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

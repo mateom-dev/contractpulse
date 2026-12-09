@@ -1,0 +1,13 @@
+{
+  "description": "note string \u2192 [string, null]: consumers may now receive null",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "type.widened",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/properties/note",
+      "newPointer": "/properties/note"
+    }
+  ]
+}

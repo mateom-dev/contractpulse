@@ -1,0 +1,13 @@
+{
+  "description": "orderId string \u2192 number: unrelated type, consumers break",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "type.changed",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/properties/orderId",
+      "newPointer": "/properties/orderId"
+    }
+  ]
+}
