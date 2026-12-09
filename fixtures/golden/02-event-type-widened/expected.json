@@ -1,0 +1,13 @@
+{
+  "description": "quantity integer \u2192 number: consumers may now get fractions",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "type.widened",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/properties/quantity",
+      "newPointer": "/properties/quantity"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "description": "recursive tree: walked once, one finding",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "type.changed",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/$defs/Node/properties/label",
+      "newPointer": "/$defs/Node/properties/label"
+    }
+  ]
+}

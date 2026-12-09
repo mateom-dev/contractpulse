@@ -1,0 +1,13 @@
+{
+  "description": "unchanged allOf without $ref is trusted",
+  "verdict": "SAFE",
+  "findings": [
+    {
+      "rule": "field.added.optional",
+      "verdict": "SAFE",
+      "direction": "response",
+      "oldPointer": "/properties/note",
+      "newPointer": "/properties/note"
+    }
+  ]
+}

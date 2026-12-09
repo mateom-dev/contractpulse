@@ -1,0 +1,13 @@
+{
+  "description": "patternProperties added to a map",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/properties/labels",
+      "newPointer": "/properties/labels"
+    }
+  ]
+}

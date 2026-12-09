@@ -1,0 +1,13 @@
+{
+  "description": "$ref with a constraining sibling keyword",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/$defs/Money",
+      "newPointer": "/properties/total"
+    }
+  ]
+}

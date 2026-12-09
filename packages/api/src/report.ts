@@ -7,7 +7,8 @@
  * only ever added within a version) and Markdown. Both list every finding that
  * counts against a consumer with its rule, field and before/after values, and
  * both repeat the coverage note, so a short consumer list is never read as
- * "nobody else uses this contract".
+ * "nobody else uses this contract". Findings set aside by a waiver are listed
+ * with the waiver and its expiry, so a waiver never hides a change silently.
  */
 import { DIRECTION_LABELS, describeLocation, formatValue, type JsonFinding } from "@contractpulse/cli";
 import type { VersionSource, Workspace } from "./domain.js";
@@ -151,6 +152,14 @@ function consumerSection(impact: ConsumerImpact, report: ReviewReport): string[]
   if (impact.missingPointers.length > 0) {
     lines.push(`- Missing in the target: ${impact.missingPointers.map(pointer).join(", ")}`);
   }
+  for (const item of impact.waived) {
+    lines.push(
+      `- Waived: ${inlineCode(item.finding.rule)} at ${pointer(item.finding.oldPointer)} (${item.finding.verdict}; waiver ${inlineCode(item.waiverId)} until ${item.expiresAt})`,
+    );
+  }
+  if (impact.lapsedWaivers.length > 0) {
+    lines.push(`- Expired or revoked waivers, no longer applied: ${impact.lapsedWaivers.map(inlineCode).join(", ")}`);
+  }
   lines.push("");
   if (impact.findings.length > 0) {
     lines.push(...findingsTable(impact.findings), "");
@@ -186,6 +195,7 @@ export function renderMarkdown(report: ReviewReport): string {
     `| Breaking | ${summary.breaking} |`,
     `| Needs review | ${summary.review} |`,
     `| Safe | ${summary.safe} |`,
+    ...(summary.waived > 0 ? ["", `${summary.waived} finding${summary.waived === 1 ? " is" : "s are"} set aside by active waivers; each is listed under its consumer.`] : []),
     "",
     "## Consumers",
     "",

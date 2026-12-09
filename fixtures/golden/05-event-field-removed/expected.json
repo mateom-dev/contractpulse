@@ -1,0 +1,13 @@
+{
+  "description": "optional couponCode removed: consumers may still read it",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "field.removed",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/properties/couponCode",
+      "newPointer": "/properties/couponCode"
+    }
+  ]
+}

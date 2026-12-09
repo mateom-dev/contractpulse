@@ -1,0 +1,13 @@
+{
+  "description": "not added",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/properties/status",
+      "newPointer": "/properties/status"
+    }
+  ]
+}

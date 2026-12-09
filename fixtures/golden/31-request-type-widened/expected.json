@@ -1,0 +1,13 @@
+{
+  "description": "request quantity integer \u2192 number: the producer accepts more",
+  "verdict": "SAFE",
+  "findings": [
+    {
+      "rule": "type.widened",
+      "verdict": "SAFE",
+      "direction": "request",
+      "oldPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/quantity",
+      "newPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/quantity"
+    }
+  ]
+}

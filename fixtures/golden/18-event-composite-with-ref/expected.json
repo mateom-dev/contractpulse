@@ -1,0 +1,13 @@
+{
+  "description": "unchanged allOf with a $ref stays UNKNOWN: the target may have changed",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/properties/total",
+      "newPointer": "/properties/total"
+    }
+  ]
+}

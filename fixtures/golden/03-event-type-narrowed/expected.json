@@ -1,0 +1,13 @@
+{
+  "description": "total number \u2192 integer: every new value was already valid",
+  "verdict": "SAFE",
+  "findings": [
+    {
+      "rule": "type.narrowed",
+      "verdict": "SAFE",
+      "direction": "response",
+      "oldPointer": "/properties/total",
+      "newPointer": "/properties/total"
+    }
+  ]
+}

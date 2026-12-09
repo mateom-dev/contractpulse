@@ -1,0 +1,13 @@
+{
+  "description": "request field removed, unknown fields still accepted",
+  "verdict": "SAFE",
+  "findings": [
+    {
+      "rule": "field.removed",
+      "verdict": "SAFE",
+      "direction": "request",
+      "oldPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/giftNote",
+      "newPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/giftNote"
+    }
+  ]
+}

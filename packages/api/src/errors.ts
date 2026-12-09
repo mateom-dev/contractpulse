@@ -42,3 +42,9 @@ export class UnknownVersionError extends HttpError {
     super(422, "UNKNOWN_VERSION", `Contract "${contract}" has no version ${sequence}`, { sequence });
   }
 }
+
+export class WaiverNotActiveError extends HttpError {
+  constructor(state: string) {
+    super(409, "WAIVER_NOT_ACTIVE", `The waiver is already ${state}`, { state });
+  }
+}

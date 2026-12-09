@@ -1,0 +1,13 @@
+{
+  "description": "channel gains an enum value",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/properties/channel/enum",
+      "newPointer": "/properties/channel/enum"
+    }
+  ]
+}

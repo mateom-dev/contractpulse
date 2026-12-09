@@ -1,0 +1,20 @@
+{
+  "description": "required customerId removed: field.removed and required.removed",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "field.removed",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/properties/customerId",
+      "newPointer": "/properties/customerId"
+    },
+    {
+      "rule": "required.removed",
+      "verdict": "BREAKING",
+      "direction": "response",
+      "oldPointer": "/properties/customerId",
+      "newPointer": "/properties/customerId"
+    }
+  ]
+}

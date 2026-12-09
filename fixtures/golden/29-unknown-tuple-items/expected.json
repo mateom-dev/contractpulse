@@ -1,0 +1,13 @@
+{
+  "description": "array items become a tuple form",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/properties/point",
+      "newPointer": "/properties/point"
+    }
+  ]
+}

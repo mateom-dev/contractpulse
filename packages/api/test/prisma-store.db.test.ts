@@ -9,7 +9,7 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaRegistryStore } from "../src/prisma-store.js";
 import { hashToken } from "../src/tokens.js";
-import { describeRegistryStore, ORDERS_V1, version } from "./store-suite.js";
+import { describeRegistryStore, ORDERS_V1, version, waiver } from "./store-suite.js";
 
 const databaseUrl = process.env["CONTRACTPULSE_TEST_DATABASE_URL"];
 const runId = randomUUID().slice(0, 8);
@@ -180,5 +180,84 @@ describe.skipIf(!databaseUrl)("PostgreSQL registry", () => {
         expect(await prisma.dependency.count({ where: { workspaceId: row.workspaceId } })).toBe(0);
       });
     });
+
+    describe("waivers", () => {
+      const key = { providerSlug: "orders", contractName: "orders.created" };
+
+      async function storedWaiver(label: string) {
+        const { workspace, contract } = await workspaceWithVersion(label);
+        await store.createService(workspace.id, { slug: "shipping", name: "Shipping", description: null });
+        const created = await store.createWaiver(workspace.id, key, waiver());
+        return { workspace, contract, created };
+      }
+
+      it("only allows revoking, once, and never edits the terms or the history", async () => {
+        const { workspace, created } = await storedWaiver("waiver-terms");
+        const far = new Date(created.createdAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+        await expect(prisma.waiver.update({ where: { id: created.id }, data: { expiresAt: far } })).rejects.toThrow(
+          /immutable/,
+        );
+        await expect(
+          prisma.waiver.update({ where: { id: created.id }, data: { reason: "rewritten after the fact" } }),
+        ).rejects.toThrow(/immutable/);
+        await expect(
+          prisma.waiverEvent.updateMany({ where: { waiverId: created.id }, data: { note: "edited" } }),
+        ).rejects.toThrow(/immutable/);
+
+        await store.revokeWaiver(workspace.id, key, created.id, { revokedBy: "lead", reason: "done", at: new Date(created.createdAt.getTime() + 1000) });
+        await expect(
+          prisma.waiver.update({ where: { id: created.id }, data: { revokeReason: "changed" } }),
+        ).rejects.toThrow(/already revoked/);
+        const row = await prisma.waiver.findUniqueOrThrow({ where: { id: created.id } });
+        expect([row.reason, row.expiresAt, row.revokeReason]).toEqual([created.reason, created.expiresAt, "done"]);
+      });
+
+      it("refuses waivers without an expiry window of at most 90 days, or with an unknown rule", async () => {
+        const { workspace, contract } = await storedWaiver("waiver-checks");
+        const base = {
+          workspaceId: workspace.id,
+          contractId: contract.id,
+          rule: "type.changed",
+          pointer: "/properties/orderId",
+          reason: "a reason long enough",
+          createdBy: "db-test",
+          createdAt: new Date("2026-12-02T00:00:00Z"),
+        };
+        const day = 24 * 60 * 60 * 1000;
+        await expect(prisma.waiver.create({ data: { ...base, expiresAt: base.createdAt } })).rejects.toThrow(
+          /waivers_expiry_check/,
+        );
+        await expect(
+          prisma.waiver.create({ data: { ...base, expiresAt: new Date(base.createdAt.getTime() + 91 * day) } }),
+        ).rejects.toThrow(/waivers_expiry_check/);
+        const ok = { ...base, expiresAt: new Date(base.createdAt.getTime() + 90 * day) };
+        await expect(prisma.waiver.create({ data: { ...ok, rule: "field.renamed" } })).rejects.toThrow(/waivers_rule_check/);
+        await expect(prisma.waiver.create({ data: { ...ok, pointer: "properties" } })).rejects.toThrow(/waivers_pointer_check/);
+        await expect(prisma.waiver.create({ data: { ...ok, reason: "   short  " } })).rejects.toThrow(/waivers_reason_check/);
+        expect((await prisma.waiver.create({ data: { ...ok, pointer: "" } })).pointer).toBe("");
+      });
+
+      it("refuses a waiver pointing at another workspace's contract", async () => {
+        const { contract } = await storedWaiver("waiver-owner");
+        const intruder = await prisma.workspace.create({ data: { slug: `waiver-intruder-${runId}`, name: "Intruder" } });
+        await expect(
+          prisma.waiver.create({ data: { ...waiverRow(intruder.id, contract.id) } }),
+        ).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+      });
+    });
   });
 });
+
+function waiverRow(workspaceId: string, contractId: string) {
+  const createdAt = new Date("2026-12-02T00:00:00Z");
+  return {
+    workspaceId,
+    contractId,
+    rule: "type.changed",
+    pointer: "/properties/orderId",
+    reason: "a reason long enough",
+    createdBy: "db-test",
+    createdAt,
+    expiresAt: new Date(createdAt.getTime() + 24 * 60 * 60 * 1000),
+  };
+}

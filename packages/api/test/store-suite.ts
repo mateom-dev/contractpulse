@@ -7,13 +7,14 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseContract } from "@contractpulse/cli";
-import type { DependencyKey, NewDependency, NewVersion, Workspace } from "../src/domain.js";
+import type { DependencyKey, NewDependency, NewVersion, NewWaiver, WaiverKey, Workspace } from "../src/domain.js";
 import {
   KindMismatchError,
   NotFoundError,
   SelfDependencyError,
   SlugTakenError,
   UnknownVersionError,
+  WaiverNotActiveError,
 } from "../src/errors.js";
 import type { RegistryStore } from "../src/store.js";
 import { hashToken } from "../src/tokens.js";
@@ -65,6 +66,23 @@ const SHIPPING_ON_ORDERS: DependencyKey = {
   providerSlug: "orders",
   contractName: "orders.created",
 };
+
+const ORDERS_CREATED: WaiverKey = { providerSlug: "orders", contractName: "orders.created" };
+const T0 = new Date("2026-12-02T09:00:00.000Z");
+const later = (ms: number) => new Date(T0.getTime() + ms);
+
+export function waiver(overrides: Partial<NewWaiver> = {}): NewWaiver {
+  return {
+    consumerSlug: "shipping",
+    rule: "type.changed",
+    pointer: "/properties/orderId",
+    reason: "Shipping ships the new parser this week",
+    createdBy: "store-tests",
+    createdAt: T0,
+    expiresAt: later(7 * 24 * 60 * 60 * 1000),
+    ...overrides,
+  };
+}
 
 let tokenCounter = 0;
 const newToken = () => `cp_store_test_token_${process.pid}_${Date.now()}_${tokenCounter++}`;
@@ -360,6 +378,110 @@ export function describeRegistryStore(name: string, createHarness: () => Promise
         await expect(store.putDependency(initech.id, SHIPPING_ON_ORDERS, dependency())).rejects.toBeInstanceOf(
           NotFoundError,
         );
+      });
+    });
+
+    describe("waivers", () => {
+      async function withContract(label = "waivers") {
+        const workspace = await freshWorkspace(label);
+        await store.createService(workspace.id, { slug: "shipping", name: "Shipping", description: null });
+        await store.addVersion(workspace.id, "orders", "orders.created", version(ORDERS_V1));
+        return workspace;
+      }
+
+      it("stores a waiver with its created event", async () => {
+        const { id } = await withContract();
+        const created = await store.createWaiver(id, ORDERS_CREATED, waiver());
+        expect(created).toMatchObject({
+          provider: "orders",
+          contract: "orders.created",
+          consumer: "shipping",
+          rule: "type.changed",
+          pointer: "/properties/orderId",
+          createdAt: T0,
+          revokedAt: null,
+          events: [{ action: "created", actor: "store-tests", note: waiver().reason, at: T0 }],
+        });
+        expect(await store.findWaiver(id, ORDERS_CREATED, created.id)).toEqual(created);
+
+        const contractWide = await store.createWaiver(id, ORDERS_CREATED, waiver({ consumerSlug: null, createdAt: later(1000) }));
+        expect(contractWide.consumer).toBeNull();
+        expect((await store.listWaivers(id, ORDERS_CREATED))?.map((item) => item.id)).toEqual([
+          contractWide.id,
+          created.id,
+        ]);
+      });
+
+      it("rejects unknown contracts and consumers and self-waivers", async () => {
+        const { id } = await withContract();
+        await expect(
+          store.createWaiver(id, { providerSlug: "orders", contractName: "orders.shipped" }, waiver()),
+        ).rejects.toBeInstanceOf(NotFoundError);
+        await expect(store.createWaiver(id, ORDERS_CREATED, waiver({ consumerSlug: "nobody" }))).rejects.toBeInstanceOf(
+          NotFoundError,
+        );
+        await expect(store.createWaiver(id, ORDERS_CREATED, waiver({ consumerSlug: "orders" }))).rejects.toBeInstanceOf(
+          SelfDependencyError,
+        );
+        expect(await store.listWaivers(id, ORDERS_CREATED)).toEqual([]);
+        expect(await store.listWaivers(id, { providerSlug: "orders", contractName: "orders.shipped" })).toBeNull();
+      });
+
+      it("revokes an active waiver once and records the event", async () => {
+        const { id } = await withContract();
+        const created = await store.createWaiver(id, ORDERS_CREATED, waiver());
+        const revoked = await store.revokeWaiver(id, ORDERS_CREATED, created.id, {
+          revokedBy: "lead",
+          reason: "rollout postponed",
+          at: later(60_000),
+        });
+        expect(revoked).toMatchObject({ revokedAt: later(60_000), revokedBy: "lead", revokeReason: "rollout postponed" });
+        expect(revoked.events.map((event) => [event.action, event.actor])).toEqual([
+          ["created", "store-tests"],
+          ["revoked", "lead"],
+        ]);
+        await expect(
+          store.revokeWaiver(id, ORDERS_CREATED, created.id, { revokedBy: "lead", reason: "again", at: later(120_000) }),
+        ).rejects.toBeInstanceOf(WaiverNotActiveError);
+      });
+
+      it("won't revoke an expired waiver", async () => {
+        const { id } = await withContract();
+        const created = await store.createWaiver(id, ORDERS_CREATED, waiver({ expiresAt: later(1000) }));
+        await expect(
+          store.revokeWaiver(id, ORDERS_CREATED, created.id, { revokedBy: "lead", reason: "late", at: later(1000) }),
+        ).rejects.toMatchObject({ code: "WAIVER_NOT_ACTIVE", details: { state: "expired" } });
+        expect((await store.findWaiver(id, ORDERS_CREATED, created.id))?.events).toHaveLength(1);
+      });
+
+      it("allows exactly one of two concurrent revocations", async () => {
+        const { id } = await withContract();
+        const created = await store.createWaiver(id, ORDERS_CREATED, waiver());
+        const results = await Promise.allSettled(
+          ["a", "b"].map((who) =>
+            store.revokeWaiver(id, ORDERS_CREATED, created.id, { revokedBy: who, reason: "stop", at: later(1000) }),
+          ),
+        );
+        expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+        const rejected = results.find((result) => result.status === "rejected");
+        expect((rejected as PromiseRejectedResult).reason).toBeInstanceOf(WaiverNotActiveError);
+        expect((await store.findWaiver(id, ORDERS_CREATED, created.id))?.events).toHaveLength(2);
+      });
+
+      it("keeps waivers inside their workspace and contract", async () => {
+        const acme = await withContract("acme");
+        const globex = await withContract("globex");
+        const created = await store.createWaiver(acme.id, ORDERS_CREATED, waiver());
+        expect(await store.findWaiver(globex.id, ORDERS_CREATED, created.id)).toBeNull();
+        expect(await store.listWaivers(globex.id, ORDERS_CREATED)).toEqual([]);
+        await expect(
+          store.revokeWaiver(globex.id, ORDERS_CREATED, created.id, { revokedBy: "x", reason: "x", at: later(1) }),
+        ).rejects.toBeInstanceOf(NotFoundError);
+
+        await store.addVersion(acme.id, "orders", "orders.updated", version(ORDERS_V1));
+        expect(
+          await store.findWaiver(acme.id, { providerSlug: "orders", contractName: "orders.updated" }, created.id),
+        ).toBeNull();
       });
     });
 

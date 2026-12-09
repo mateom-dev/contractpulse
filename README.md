@@ -71,12 +71,14 @@ flowchart LR
 | Week 2 | **Engine** — Add bounded parsing, canonicalize and hash contracts, detect type changes, detect field removals, detect requiredness changes | ✅ Done |
 | Week 3 | **Diffs & registry** — Print readable directional diffs, add JSON output and exit codes, add workspace registry for services and versions | ✅ Done |
 | Week 4 | **Impact** — Track consumer dependencies, compute change impact, add version and impact views, export review reports | ✅ Done |
-| Week 5 | **Waivers & PR checks** — Add auditable waivers with expiration, add pull request check | Planned |
+| Week 5 | **Waivers & PR checks** — Add auditable waivers with expiration, add pull request check | ✅ Done |
 | Week 6 | **Release** — Enforce size and depth limits and benchmark parsing, package with Docker, add end-to-end tests and architecture docs | Planned |
 
 ## Documentation
 
 - [Initial rule scope](docs/rule-scope.md) — supported inputs, verdicts, direction and the first compatibility rules
+- [Unsupported schema forms](docs/unsupported-schema-forms.md) — what is reported as UNKNOWN and why, what is not compared yet, and how to handle both
+- [Pull request check](docs/pr-check.md) — comparing a pull request's contracts with its base, the GitHub Actions workflow and the local simulation
 - [Registry API](packages/api/README.md) — workspaces, services and contract version history
 
 ## Getting started
@@ -110,6 +112,15 @@ node packages/cli/dist/index.js diff --format json --fail-on unknown old.json ne
 | 1 | A finding at or above `--fail-on` | A file is invalid |
 | 2 | Usage error | Usage error |
 | 3 | A file is not a valid contract, or the two are of different kinds (with `--format json`, an error report is printed) | — |
+
+### Pull request check
+
+`pr-check` compares every contract in two folders — a pull request's base and head — and prints a Markdown report; `.github/workflows/contract-check.yml` runs it on each pull request and writes the report to the job summary. Exit codes match `diff`, plus 3 when a proposed contract is invalid. See [docs/pr-check.md](docs/pr-check.md).
+
+```sh
+node packages/cli/dist/index.js pr-check --base base/contracts --head contracts
+scripts/pr-check-demo.sh   # local simulation from the fixtures, labelled as such
+```
 
 ### Registry
 

@@ -1,0 +1,5 @@
+{
+  "description": "only descriptions changed: different hash, no findings",
+  "verdict": "SAFE",
+  "findings": []
+}

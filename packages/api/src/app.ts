@@ -6,8 +6,18 @@ import {
   getAtPointer,
   parseContract,
   type LoadedContract,
+  type RuleId,
 } from "@contractpulse/cli";
-import type { Caller, DependencyKey, NewVersion, VersionDetail, VersionSummary } from "./domain.js";
+import {
+  waiverState,
+  type Caller,
+  type DependencyKey,
+  type NewVersion,
+  type VersionDetail,
+  type VersionSummary,
+  type Waiver,
+  type WaiverKey,
+} from "./domain.js";
 import { HttpError, KindMismatchError, NotFoundError, SelfDependencyError, UnknownVersionError } from "./errors.js";
 import { computeImpact, type PinnedConsumer } from "./impact.js";
 import { buildReviewReport, renderReport, reportFilename, type ReportFormat, type ReportTarget } from "./report.js";
@@ -17,7 +27,7 @@ import { hashToken } from "./tokens.js";
 export interface AppOptions {
   store: RegistryStore;
   logger?: boolean;
-  /** Time stamped on review reports; tests pin it. */
+  /** Time stamped on review reports and used for waiver expiry; tests pin it. */
   clock?: () => Date;
 }
 
@@ -68,6 +78,41 @@ const impactQuery = z
 const reportQuery = impactQuery
   .extend({ format: z.enum(["markdown", "json"]).default("markdown") })
   .strict();
+
+/** Every rule the CLI can report. */
+const RULE_IDS = [
+  "type.changed",
+  "type.widened",
+  "type.narrowed",
+  "field.removed",
+  "field.added.optional",
+  "field.added.required",
+  "required.added",
+  "required.removed",
+  "schema.unsupported",
+] as const satisfies readonly RuleId[];
+
+/** A waiver can't be granted for longer than this; renewing means granting a new one, on the record. */
+export const MAX_WAIVER_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const waiverParams = contractParams.extend({ waiver: z.string().uuid() });
+
+const createWaiverBody = z
+  .object({
+    rule: z.enum(RULE_IDS),
+    /** The finding's old or new pointer, as shown in impact results; "" is the document root. */
+    pointer: z.union([z.literal(""), jsonPointer]),
+    /** Omitted: the waiver covers every consumer of the contract. */
+    consumer: slug.optional(),
+    reason: z.string().trim().min(10, "say why the change is acceptable (at least 10 characters)").max(500),
+    expiresAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+
+const revokeWaiverBody = z.object({ reason: z.string().trim().min(1).max(500) }).strict();
+
+const waiverListQuery = z.object({ state: z.enum(["active", "expired", "revoked"]).optional() }).strict();
 
 const createServiceBody = z
   .object({
@@ -314,6 +359,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
   async function impactOf(workspaceId: string, providerSlug: string, contractName: string, target: LoadedContract) {
     const consumers = await store.listConsumers(workspaceId, providerSlug, contractName);
     if (!consumers) throw new NotFoundError("Contract");
+    const waivers = (await store.listWaivers(workspaceId, { providerSlug, contractName })) ?? [];
 
     const parsed = new Map<number, LoadedContract>();
     const pinned: PinnedConsumer[] = [];
@@ -328,7 +374,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
       }
       pinned.push({ dependency, pinned: contract });
     }
-    return { ...computeImpact(target, pinned), coverage: CONSUMER_COVERAGE };
+    return { ...computeImpact(target, pinned, { waivers, now: clock() }), coverage: CONSUMER_COVERAGE };
   }
 
   /** The stored version `sequence` (default: the latest) of a contract, parsed, with its public summary. */
@@ -464,6 +510,84 @@ export function buildApp(options: AppOptions): FastifyInstance {
     };
     return sendReport(reply, caller, params, query.format, target, parsed);
   });
+
+  /** A waiver as returned by the API: its stored fields plus its state now. */
+  const publicWaiver = <T extends Waiver>(waiver: T) => ({ ...waiver, state: waiverState(waiver, clock()) });
+
+  const waiverKey = (params: z.infer<typeof contractParams>): WaiverKey => ({
+    providerSlug: params.service,
+    contractName: params.contract,
+  });
+
+  /**
+   * Grant a waiver: findings of `rule` at `pointer` stop counting against the
+   * consumer (or all consumers) until `expiresAt`, at most 90 days ahead.
+   */
+  app.post("/v1/workspaces/:workspace/services/:service/contracts/:contract/waivers", async (request, reply) => {
+    const params = contractParams.parse(request.params);
+    const caller = await authorize(request, params.workspace);
+    const body = createWaiverBody.parse(request.body);
+
+    const now = clock();
+    const expiresAt = new Date(body.expiresAt);
+    if (expiresAt.getTime() <= now.getTime()) {
+      throw new HttpError(422, "INVALID_EXPIRY", "expiresAt must be in the future", { now: now.toISOString() });
+    }
+    if (expiresAt.getTime() > now.getTime() + MAX_WAIVER_DAYS * DAY_MS) {
+      throw new HttpError(422, "INVALID_EXPIRY", `A waiver can last at most ${MAX_WAIVER_DAYS} days`, {
+        maxDays: MAX_WAIVER_DAYS,
+        latest: new Date(now.getTime() + MAX_WAIVER_DAYS * DAY_MS).toISOString(),
+      });
+    }
+    if (body.consumer === params.service) throw new SelfDependencyError(params.service);
+
+    const waiver = await store.createWaiver(caller.workspace.id, waiverKey(params), {
+      consumerSlug: body.consumer ?? null,
+      rule: body.rule,
+      pointer: body.pointer,
+      reason: body.reason,
+      createdBy: caller.tokenLabel,
+      createdAt: now,
+      expiresAt,
+    });
+    return reply.status(201).send({ waiver: publicWaiver(waiver) });
+  });
+
+  /** Every waiver of the contract, newest first; `?state=` filters by its state now. */
+  app.get("/v1/workspaces/:workspace/services/:service/contracts/:contract/waivers", async (request) => {
+    const params = contractParams.parse(request.params);
+    const query = waiverListQuery.parse(request.query);
+    const { workspace } = await authorize(request, params.workspace);
+    const waivers = await store.listWaivers(workspace.id, waiverKey(params));
+    if (!waivers) throw new NotFoundError("Contract");
+    const listed = waivers.map(publicWaiver);
+    return { waivers: query.state ? listed.filter((waiver) => waiver.state === query.state) : listed };
+  });
+
+  /** One waiver with its audit history. */
+  app.get("/v1/workspaces/:workspace/services/:service/contracts/:contract/waivers/:waiver", async (request) => {
+    const params = waiverParams.parse(request.params);
+    const { workspace } = await authorize(request, params.workspace);
+    const waiver = await store.findWaiver(workspace.id, waiverKey(params), params.waiver);
+    if (!waiver) throw new NotFoundError("Waiver");
+    return { waiver: publicWaiver(waiver) };
+  });
+
+  /** End an active waiver early. Expired and revoked waivers can't be revoked (409). */
+  app.post(
+    "/v1/workspaces/:workspace/services/:service/contracts/:contract/waivers/:waiver/revoke",
+    async (request) => {
+      const params = waiverParams.parse(request.params);
+      const caller = await authorize(request, params.workspace);
+      const body = revokeWaiverBody.parse(request.body);
+      const waiver = await store.revokeWaiver(caller.workspace.id, waiverKey(params), params.waiver, {
+        revokedBy: caller.tokenLabel,
+        reason: body.reason,
+        at: clock(),
+      });
+      return { waiver: publicWaiver(waiver) };
+    },
+  );
 
   return app;
 }

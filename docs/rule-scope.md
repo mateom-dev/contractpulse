@@ -78,9 +78,10 @@ Anything in the UNKNOWN list below that differs between the versions is reported
 
 - `oneOf`, `anyOf`, `allOf`, `not`, `if` / `then` / `else`, `discriminator`
 - `$ref` that leaves the document, or reference cycles
-- `patternProperties`, `dependentRequired`, `dependentSchemas`, `unevaluatedProperties`
-- Changes to `pattern`, `format`, numeric and length bounds, and `enum` values
-- Changes to parameter `style` / `explode`, security schemes, and content types other than `application/json`
+- `patternProperties`, `dependentRequired`, `dependentSchemas`, `unevaluatedProperties`, `unevaluatedItems`, `prefixItems`, `contains`
+- Changes to `pattern`, `format`, `const`, numeric, length and size bounds, `uniqueItems`, and `enum` values
+
+Parameter `style` / `explode`, security schemes, content types other than `application/json`, and added or removed operations, responses and parameters are **not compared at all** yet: they produce no finding. The full list, with the reason for each form and the golden case that covers it, is in [unsupported schema forms](unsupported-schema-forms.md).
 
 These move into the rule table only with golden tests that cover the SAFE, BREAKING and UNKNOWN cases for each one (Week 6).
 

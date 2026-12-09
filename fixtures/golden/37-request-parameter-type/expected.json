@@ -1,0 +1,13 @@
+{
+  "description": "path parameter integer \u2192 string",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "type.changed",
+      "verdict": "BREAKING",
+      "direction": "request",
+      "oldPointer": "/paths/~1orders~1{orderId}/get/parameters/0/schema",
+      "newPointer": "/paths/~1orders~1{orderId}/get/parameters/0/schema"
+    }
+  ]
+}

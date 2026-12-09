@@ -1,0 +1,13 @@
+{
+  "description": "discriminator mapping changes on a response",
+  "verdict": "UNKNOWN",
+  "findings": [
+    {
+      "rule": "schema.unsupported",
+      "verdict": "UNKNOWN",
+      "direction": "response",
+      "oldPointer": "/paths/~1orders/post/responses/201/content/application~1json/schema",
+      "newPointer": "/paths/~1orders/post/responses/201/content/application~1json/schema"
+    }
+  ]
+}

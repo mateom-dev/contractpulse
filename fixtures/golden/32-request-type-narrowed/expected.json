@@ -1,0 +1,13 @@
+{
+  "description": "request total number \u2192 integer: clients sending fractions are rejected",
+  "verdict": "BREAKING",
+  "findings": [
+    {
+      "rule": "type.narrowed",
+      "verdict": "BREAKING",
+      "direction": "request",
+      "oldPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/total",
+      "newPointer": "/paths/~1orders/post/requestBody/content/application~1json/schema/properties/total"
+    }
+  ]
+}

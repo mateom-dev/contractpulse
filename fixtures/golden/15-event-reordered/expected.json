@@ -1,0 +1,5 @@
+{
+  "description": "same schema with keys, required and type arrays reordered: no findings",
+  "verdict": "SAFE",
+  "findings": []
+}
