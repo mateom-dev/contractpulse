@@ -110,3 +110,64 @@ jobs:
         env:
           CONTRACTPULSE_TEST_DATABASE_URL: postgresql://contractpulse:contractpulse@localhost:5432/contractpulse
         run: pnpm --filter @contractpulse/api exec prisma generate && pnpm --filter @contractpulse/api test
+
+  containers:
+    name: Container images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build the CLI, API and web images
+        run: |
+          for target in cli api web; do
+            docker buildx build --load --target "$target" -t "contractpulse-$target:ci" .
+          done
+
+      - name: CLI image compares mounted contracts
+        run: |
+          docker run --rm -v "$PWD/fixtures:/work:ro" contractpulse-cli:ci \
+            validate contracts/orders.created.v1.schema.json
+          set +e
+          docker run --rm -v "$PWD/fixtures:/work:ro" contractpulse-cli:ci \
+            diff contracts/orders.created.v1.schema.json changes/orders.created.v2.schema.json
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+            echo "expected diff exit code 0 or 1, got $status"
+            exit 1
+          fi
+
+      # Polls instead of `up --wait`, which can treat the finished migrate job as a failure.
+      - name: Start the app profile and wait for health checks
+        run: |
+          docker compose --profile app up --detach
+          for _ in $(seq 1 90); do
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q web)")" = healthy ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "web did not become healthy"
+          exit 1
+
+      - name: Smoke test the running stack
+        run: |
+          curl --fail --silent http://127.0.0.1:3001/health
+          curl --fail --silent http://127.0.0.1:3000/health
+          curl --fail --silent -o /dev/null http://127.0.0.1:3000/
+          curl --fail --silent -H 'authorization: Bearer cp_demo_local_only_change_me_0001' \
+            http://127.0.0.1:3001/v1/workspaces/demo/services
+
+      - name: Migrations and seed are safe to rerun
+        run: docker compose --profile app run --rm migrate
+
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile app logs
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose --profile app down --volumes

@@ -79,6 +79,7 @@ flowchart LR
 - [Initial rule scope](docs/rule-scope.md) — supported inputs, verdicts, direction and the first compatibility rules
 - [Unsupported schema forms](docs/unsupported-schema-forms.md) — what is reported as UNKNOWN and why, what is not compared yet, and how to handle both
 - [Size and depth limits](docs/limits.md) — every input limit, what happens when a contract exceeds it, and parsing benchmark results
+- [Containers](docs/containers.md) — CLI, API and web images, the entry point commands, and the local `app` stack
 - [Pull request check](docs/pr-check.md) — comparing a pull request's contracts with its base, the GitHub Actions workflow and the local simulation
 - [Registry API](packages/api/README.md) — workspaces, services and contract version history
 
@@ -142,3 +143,12 @@ pnpm --filter @contractpulse/web dev    # http://localhost:3000
 | `CONTRACTPULSE_API_URL` | `http://127.0.0.1:3001` | Registry API |
 | `CONTRACTPULSE_WORKSPACE` | `demo` | Workspace slug to show |
 | `CONTRACTPULSE_API_TOKEN` | — | Bearer token for that workspace (required) |
+
+### Containers
+
+The root `Dockerfile` has `cli`, `api` and `web` targets. `docker compose --profile app up --build` starts PostgreSQL, applies migrations, seeds the demo workspace and runs the API (:3001) and the web UI (:3000) with a public demo token. See [docs/containers.md](docs/containers.md).
+
+```sh
+docker build --target cli -t contractpulse-cli .
+docker run --rm -v "$PWD:/work:ro" contractpulse-cli diff old.json new.json
+```

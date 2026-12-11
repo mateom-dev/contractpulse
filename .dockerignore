@@ -1,0 +1,15 @@
+# Keep the build context to what the images need.
+.git
+.github
+**/node_modules
+**/dist
+**/.next
+**/coverage
+**/*.tsbuildinfo
+**/.env
+**/.env*.local
+docs
+fixtures
+scripts
+*.md
+!packages/**/README.md
