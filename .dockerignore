@@ -13,3 +13,4 @@ fixtures
 scripts
 *.md
 !packages/**/README.md
+e2e

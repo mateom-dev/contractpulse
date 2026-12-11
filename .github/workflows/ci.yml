@@ -111,6 +111,46 @@ jobs:
           CONTRACTPULSE_TEST_DATABASE_URL: postgresql://contractpulse:contractpulse@localhost:5432/contractpulse
         run: pnpm --filter @contractpulse/api exec prisma generate && pnpm --filter @contractpulse/api test
 
+  e2e:
+    name: End-to-end walkthrough
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: contractpulse
+          POSTGRES_PASSWORD: contractpulse
+          POSTGRES_DB: contractpulse
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U contractpulse -d contractpulse"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://contractpulse:contractpulse@localhost:5432/contractpulse
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Build and run the walkthrough
+        run: pnpm e2e
+
+      # Same database again: migrations, seed and the walkthrough must be repeatable.
+      - name: Run the walkthrough again
+        run: pnpm --filter @contractpulse/e2e e2e
+
   containers:
     name: Container images
     runs-on: ubuntu-latest

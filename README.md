@@ -81,6 +81,7 @@ flowchart LR
 - [Size and depth limits](docs/limits.md) — every input limit, what happens when a contract exceeds it, and parsing benchmark results
 - [Containers](docs/containers.md) — CLI, API and web images, the entry point commands, and the local `app` stack
 - [Pull request check](docs/pr-check.md) — comparing a pull request's contracts with its base, the GitHub Actions workflow and the local simulation
+- [Architecture](docs/architecture.md) — parts, data flow, entities, trust boundaries, what a schema can settle and when CI defers to a reviewer, and how to reproduce the demo end to end
 - [Registry API](packages/api/README.md) — workspaces, services and contract version history
 
 ## Getting started
@@ -143,6 +144,14 @@ pnpm --filter @contractpulse/web dev    # http://localhost:3000
 | `CONTRACTPULSE_API_URL` | `http://127.0.0.1:3001` | Registry API |
 | `CONTRACTPULSE_WORKSPACE` | `demo` | Workspace slug to show |
 | `CONTRACTPULSE_API_TOKEN` | — | Bearer token for that workspace (required) |
+
+### End-to-end walkthrough
+
+`pnpm e2e` builds everything and runs the release demo against the built CLI, the registry API on PostgreSQL and the web UI: the `orders.created` change, the two consumers it breaks, the review report, a waiver and the pull request check. It needs `DATABASE_URL`; see [e2e/README.md](e2e/README.md) and [docs/architecture.md](docs/architecture.md#reproduce-it).
+
+```sh
+DATABASE_URL=postgresql://contractpulse:contractpulse@127.0.0.1:5432/contractpulse pnpm e2e
+```
 
 ### Containers
 
