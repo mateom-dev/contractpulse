@@ -1,4 +1,10 @@
 # Local PostgreSQL for the registry API (packages/api). Synthetic data only.
+#
+#   docker compose up -d postgres          # database only, for `pnpm dev`
+#   docker compose --profile app up --build  # database + migrations + demo seed + API + web
+#
+# The `app` profile is a local demo: the database password and the demo token
+# below are public. See docs/containers.md.
 services:
   postgres:
     image: postgres:17
@@ -15,6 +21,43 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # One-off: apply migrations, then seed the demo workspace (idempotent).
+  migrate:
+    profiles: [app]
+    build: { context: ., target: api }
+    image: contractpulse-api:local
+    entrypoint: ["/bin/sh", "-c", "contractpulse-api migrate && contractpulse-api seed"]
+    environment:
+      DATABASE_URL: postgresql://contractpulse:contractpulse@postgres:5432/contractpulse
+      CONTRACTPULSE_DEMO_TOKEN: cp_demo_local_only_change_me_0001
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    profiles: [app]
+    build: { context: ., target: api }
+    image: contractpulse-api:local
+    environment:
+      DATABASE_URL: postgresql://contractpulse:contractpulse@postgres:5432/contractpulse
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    profiles: [app]
+    build: { context: ., target: web }
+    image: contractpulse-web:local
+    environment:
+      CONTRACTPULSE_API_URL: http://api:3001
+      CONTRACTPULSE_WORKSPACE: demo
+      CONTRACTPULSE_API_TOKEN: cp_demo_local_only_change_me_0001
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api: { condition: service_healthy }
 
 volumes:
   postgres-data:

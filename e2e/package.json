@@ -1,0 +1,11 @@
+{
+  "name": "@contractpulse/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "End-to-end walkthrough: built CLI, registry API on PostgreSQL and web UI",
+  "type": "module",
+  "scripts": {
+    "e2e": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

@@ -72,13 +72,16 @@ flowchart LR
 | Week 3 | **Diffs & registry** — Print readable directional diffs, add JSON output and exit codes, add workspace registry for services and versions | ✅ Done |
 | Week 4 | **Impact** — Track consumer dependencies, compute change impact, add version and impact views, export review reports | ✅ Done |
 | Week 5 | **Waivers & PR checks** — Add auditable waivers with expiration, add pull request check | ✅ Done |
-| Week 6 | **Release** — Enforce size and depth limits and benchmark parsing, package with Docker, add end-to-end tests and architecture docs | Planned |
+| Week 6 | **Release** — Enforce size and depth limits and benchmark parsing, package with Docker, add end-to-end tests and architecture docs | ✅ Done |
 
 ## Documentation
 
 - [Initial rule scope](docs/rule-scope.md) — supported inputs, verdicts, direction and the first compatibility rules
 - [Unsupported schema forms](docs/unsupported-schema-forms.md) — what is reported as UNKNOWN and why, what is not compared yet, and how to handle both
+- [Size and depth limits](docs/limits.md) — every input limit, what happens when a contract exceeds it, and parsing benchmark results
+- [Containers](docs/containers.md) — CLI, API and web images, the entry point commands, and the local `app` stack
 - [Pull request check](docs/pr-check.md) — comparing a pull request's contracts with its base, the GitHub Actions workflow and the local simulation
+- [Architecture](docs/architecture.md) — parts, data flow, entities, trust boundaries, what a schema can settle and when CI defers to a reviewer, and how to reproduce the demo end to end
 - [Registry API](packages/api/README.md) — workspaces, services and contract version history
 
 ## Getting started
@@ -141,3 +144,20 @@ pnpm --filter @contractpulse/web dev    # http://localhost:3000
 | `CONTRACTPULSE_API_URL` | `http://127.0.0.1:3001` | Registry API |
 | `CONTRACTPULSE_WORKSPACE` | `demo` | Workspace slug to show |
 | `CONTRACTPULSE_API_TOKEN` | — | Bearer token for that workspace (required) |
+
+### End-to-end walkthrough
+
+`pnpm e2e` builds everything and runs the release demo against the built CLI, the registry API on PostgreSQL and the web UI: the `orders.created` change, the two consumers it breaks, the review report, a waiver and the pull request check. It needs `DATABASE_URL`; see [e2e/README.md](e2e/README.md) and [docs/architecture.md](docs/architecture.md#reproduce-it).
+
+```sh
+DATABASE_URL=postgresql://contractpulse:contractpulse@127.0.0.1:5432/contractpulse pnpm e2e
+```
+
+### Containers
+
+The root `Dockerfile` has `cli`, `api` and `web` targets. `docker compose --profile app up --build` starts PostgreSQL, applies migrations, seeds the demo workspace and runs the API (:3001) and the web UI (:3000) with a public demo token. See [docs/containers.md](docs/containers.md).
+
+```sh
+docker build --target cli -t contractpulse-cli .
+docker run --rm -v "$PWD:/work:ro" contractpulse-cli diff old.json new.json
+```

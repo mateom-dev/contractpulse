@@ -76,8 +76,8 @@ The engine only reports a constraint that **changed**. A constraint that is the 
 | Form | What happens | Golden case |
 |---|---|---|
 | `$ref` that leaves the document (`other.json#/…`, `https://…`) | Never fetched. If the reference changed, `cannot compare: $ref … is remote`. | `27-unknown-remote-ref` |
-| Reference cycle, or a chain longer than 32 hops | Kept as a reference; a change is `cannot compare: $ref … is cycle` (or `too-deep`). A recursive schema that resolves normally is walked once and is not UNKNOWN (`13-event-recursive-ref`). | — |
-| `$ref` with sibling keywords other than `description`, `summary`, `title`, `$comment` | The siblings may constrain the target, so the pair is `cannot compare: $ref … has sibling keywords`. | `28-unknown-ref-with-siblings` |
+| Reference cycle, or a chain longer than 32 hops | Kept as a reference; a change is `cannot compare: $ref … is cycle` (or `too-deep`). Identical reference text still counts as a change when anything along the chain differs between the versions or the chain ends in a schema that refers further ([limits](limits.md#contracts-deeper-than-their-json)). A recursive schema that resolves normally is walked once and is not UNKNOWN (`13-event-recursive-ref`). | — |
+| `$ref` with sibling keywords other than `description`, `summary`, `title`, `$comment` | The siblings may constrain the target, so the pair is `cannot compare: $ref … has sibling keywords`, also when the text is identical but the referenced schema changed. | `28-unknown-ref-with-siblings` |
 | Boolean schema (`true` / `false`) or a non-object schema | `boolean or non-object schema changed`. | `30-unknown-boolean-schema` |
 | `items` changes shape (array of schemas, boolean, added or removed) | `items changed shape (tuple, boolean or added/removed)`; a schema-valued `items` on both sides is walked normally. | `29-unknown-tuple-items` |
 

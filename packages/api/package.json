@@ -4,6 +4,10 @@
   "private": true,
   "description": "ContractPulse registry API: workspace-scoped services, contracts and version history",
   "type": "module",
+  "files": [
+    "dist",
+    "prisma"
+  ],
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
@@ -17,10 +21,10 @@
     "@contractpulse/cli": "workspace:*",
     "@prisma/client": "^6.19.0",
     "fastify": "^5.6.0",
+    "prisma": "^6.19.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {
-    "prisma": "^6.19.0",
     "tsx": "^4.20.0"
   }
 }
