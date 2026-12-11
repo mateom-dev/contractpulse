@@ -78,6 +78,7 @@ flowchart LR
 
 - [Initial rule scope](docs/rule-scope.md) — supported inputs, verdicts, direction and the first compatibility rules
 - [Unsupported schema forms](docs/unsupported-schema-forms.md) — what is reported as UNKNOWN and why, what is not compared yet, and how to handle both
+- [Size and depth limits](docs/limits.md) — every input limit, what happens when a contract exceeds it, and parsing benchmark results
 - [Pull request check](docs/pr-check.md) — comparing a pull request's contracts with its base, the GitHub Actions workflow and the local simulation
 - [Registry API](packages/api/README.md) — workspaces, services and contract version history
 
